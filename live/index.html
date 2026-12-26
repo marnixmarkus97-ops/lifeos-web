@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#06120c">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src https://qckycqoumxalgchfibmg.supabase.co; base-uri 'none'; form-action 'none'">
+<title>Live locatie</title>
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="live.css">
+</head>
+<body>
+<div id="map" aria-label="Kaart"></div>
+<main>
+  <p id="state" role="status">Locatie laden…</p>
+  <p id="detail"></p>
+  <div id="buttons" hidden><button id="center" type="button">Volg op kaart</button><a id="maps" target="_blank" rel="noopener noreferrer">Google Maps</a></div>
+</main>
+<script src="leaflet.js"></script>
+<script src="live.js"></script>
+</body>
+</html>
