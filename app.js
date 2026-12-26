@@ -3,6 +3,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
+import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear } from "./home.js";
 
 const { createClient } = window.supabase; // supabase.js 2.49.1, zelf meegeleverd zodat er geen code van een andere site draait
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -26,11 +27,12 @@ const h = (html) => { const t = document.createElement("template"); t.innerHTML 
 const PRE = DEMO ? "demo:" : "c:"; // voorbeeldgegevens en echte gegevens nooit door elkaar
 const cache = {
   get: (k) => { try { return JSON.parse(sessionStorage.getItem(PRE + k)); } catch { return null; } },
+  drop: (k) => sessionStorage.removeItem(PRE + k),
   set: (k, v) => { try { sessionStorage.setItem(PRE + k, JSON.stringify(v)); } catch {} },
 };
 
 // ---------- uiterlijk ----------
-const LOOK_KEYS = { mode: "auto", accent: "blue", style: "soft", text: "normal" };
+const LOOK_KEYS = { mode: "glow", accent: "blue", style: "soft", text: "normal" };
 function look() { try { return { ...LOOK_KEYS, ...JSON.parse(localStorage.getItem("look") || "{}") }; } catch { return { ...LOOK_KEYS }; } }
 function setLook(k, v) {
   const l = { ...look(), [k]: v };
@@ -49,9 +51,9 @@ const load = {
     return q(sb.from("tasks").select("id,parent_task_id,title,notes,due_at,due_all_day,priority,status,category,rrule").is("deleted_at", null)
       .in("status", ["open", "in_progress", "waiting"]).order("due_at", { ascending: true, nullsFirst: false }).limit(200));
   },
-  async events(days = 14) {
+  async events(days = 14, start = today()) {
     if (DEMO) return demoData.events;
-    const from = new Date(); from.setHours(0, 0, 0, 0);
+    const from = new Date(start + "T00:00:00");
     const to = new Date(from); to.setDate(to.getDate() + days);
     const cols = "id,series_id,recurrence_id,is_cancelled,title,starts_at,ends_at,all_day,location_text";
     const back = new Date(from); back.setDate(back.getDate() - 31);
@@ -76,6 +78,23 @@ const load = {
     if (DEMO) return demoData.energy;
     const since = new Date(Date.now() - 16 * 864e5);
     return q(sb.from("energy_readings").select("at,import_t1,import_t2,gas_m3").gte("at", since.toISOString()).order("at").limit(1000));
+  },
+  /** Gewoontes, doelen en je horloge, met dezelfde regels als Home op je telefoon. */
+  async life() {
+    if (DEMO) return demoData.life;
+    const since = addDays(today(), -90), week = new Date(addDays(today(), -7) + "T00:00:00").toISOString();
+    const [habits, logs, goals, sleep, steps] = await Promise.all([
+      q(sb.from("habits").select("id,title,goal_id,target_per_period").eq("active", true).is("deleted_at", null).order("created_at")),
+      q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", since).order("log_date", { ascending: false }).limit(1000)),
+      q(sb.from("goals").select("id,title,starts_on,ends_on,target_value,unit,current_value").eq("status", "active").is("deleted_at", null).order("created_at")),
+      q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", week)).catch(() => []),
+      q(sb.from("health_metrics").select("start_at,value").eq("metric", "steps").eq("aggregation", "day_total").gte("start_at", week)).catch(() => []),
+    ]);
+    return { habits, logs, goals, sleep, steps };
+  },
+  async doneToday() {
+    if (DEMO) return demoData.doneToday;
+    return (await q(sb.from("tasks").select("id").is("deleted_at", null).is("parent_task_id", null).eq("status", "done").gte("completed_at", new Date(today() + "T00:00:00").toISOString()).limit(200))).length;
   },
   async shopping() {
     if (DEMO) return demoData.shopping;
@@ -109,53 +128,120 @@ function monthStory(money) {
 }
 
 // ---------- schermen ----------
+const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const ROUTES = {
-  vandaag: { label: "Vandaag", icon: "☀", render: viewToday },
-  taken: { label: "Taken", icon: "✓", render: viewTasks },
-  agenda: { label: "Agenda", icon: "▦", render: viewAgenda },
-  geld: { label: "Geld", icon: "€", render: viewMoney },
-  meer: { label: "Meer", icon: "⋯", render: viewMore },
+  vandaag: { label: "Vandaag", icon: svg('<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>'), render: viewToday },
+  taken: { label: "Taken", icon: svg('<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.5 2.4 4.6-5"/>'), render: viewTasks },
+  agenda: { label: "Agenda", icon: svg('<rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5"/>'), render: viewAgenda },
+  geld: { label: "Geld", icon: svg('<rect x="3.5" y="6" width="17" height="13" rx="3"/><path d="M3.5 10.5h17M7 15h3"/>'), render: viewMoney },
+  meer: { label: "Meer", narrow: true, icon: svg('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>'), render: viewMore },
+};
+const ICONS = {
+  energie: svg('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'), boodschappen: svg('<path d="M3.5 5h2.2l2 10h9.6l2-7H6.4"/><circle cx="9.5" cy="19" r="1.2"/><circle cx="16" cy="19" r="1.2"/>'),
+  uiterlijk: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/>'),
 };
 const SUB = { energie: viewEnergy, boodschappen: viewShopping, uiterlijk: viewLook };
 
 function greeting() { const u = new Date().getHours(); return u < 6 ? "Goedenacht" : u < 12 ? "Goedemorgen" : u < 18 ? "Goedemiddag" : "Goedenavond"; }
 
 // Laat de oude stand staan en ververs stil; meld alleen een fout.
+let rerun = () => {};
 async function withData(key, loader, draw) {
-  const old = cache.get(key);
+  const old = cache.get(key), at = route(); rerun = draw;
   if (old) draw(old); else app.replaceChildren(h(`<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`));
-  try { const fresh = await loader(); cache.set(key, fresh); if (route() === currentRoute) draw(fresh); }
-  catch (e) { console.error(e); if (!old) app.replaceChildren(h(`<h1>Even niet</h1><div class="card"><p class="err">Kon je gegevens niet laden. Probeer het zo opnieuw.</p><button class="btn" data-reload>Opnieuw</button></div>`)); }
+  try { await writes; const fresh = await loader(); if (dirty) return; cache.set(key, fresh); if (route() === at) draw(fresh); }
+  catch (e) { console.error(e); if (!old && route() === at) app.replaceChildren(h(`<h1>Even niet</h1><div class="card"><p class="err">Kon je gegevens niet laden. Probeer het zo opnieuw.</p><button class="btn" data-reload>Opnieuw</button></div>`)); }
+}
+
+const yearNow = () => focusYear(today());
+const homeTabs = (on) => `<div class="seg page-seg">${[["#/vandaag", "Vandaag"], ["#/agenda", "Week"], ["#/vandaag/doelen", yearNow()]].map(([to, n], i) => `<a href="${to}" ${i === on ? 'aria-current="true"' : ""}>${n}</a>`).join("")}</div>`;
+
+const counts = (life) => { const m = new Map(); life.logs.forEach((l) => m.set(l.habit_id + l.log_date, Math.trunc(+l.value))); return m; };
+const isWater = (x) => x.title.toLowerCase() === "water";
+
+function ring(done, total) {
+  const c = 2 * Math.PI * 27, part = total ? Math.min(1, done / total) : 0;
+  return `<svg class="ring" viewBox="0 0 64 64" role="img" aria-label="${done} van ${total} gedaan"><circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="6"/><circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="${part * c} ${c}" transform="rotate(-90 32 32)"/><text x="32" y="37" text-anchor="middle">${done}/${total}</text></svg>`;
 }
 
 async function viewToday() {
+  if (route() === "vandaag/doelen") return viewGoals();
   await withData("today", async () => {
-    const [tasks, events, readings] = await Promise.all([load.tasks(), load.events(2), load.energy().catch(() => [])]);
-    return { tasks, events, readings };
-  }, ({ tasks, events, readings }) => {
-    const t = today();
-    const todays = events.filter((e) => dayKey(e.starts_at) === t || (e.all_day && dayKey(e.starts_at) <= t && dayKey(e.ends_at) >= t));
-    const due = tasks.filter((x) => x.due_at && dayKey(x.due_at) <= t);
-    const late = due.filter((x) => dayKey(x.due_at) < t).length;
-    const next = todays.find((e) => new Date(e.ends_at) > new Date() && !e.all_day);
-    const days = energyDays(readings); const e = days.find((d) => d.day === t);
+    const [tasks, events, readings, life, shopping, done] = await Promise.all([load.tasks(), load.events(1), load.energy().catch(() => []), load.life(), load.shopping().catch(() => null), load.doneToday()]);
+    return { day: today(), tasks, events, readings, life, shopping, done };
+  }, (d) => {
+    if (d.day !== today()) return; // stand van gisteren: de verse komt er zo aan
+    const { tasks, events, readings, life, shopping } = d, t = d.day;
+    const top = tasks.filter((x) => !x.parent_task_id), due = dueToday(top, t).filter((x) => taskKind(x) !== 2).sort(homeOrder);
+    const todays = events.filter((e) => onDay(e, t));
+    const next = todays.find((e) => !e.all_day && new Date(e.ends_at) > new Date());
+    const n = counts(life), habits = life.habits, water = habits.find(isWater);
+    const count = (x) => n.get(x.id + t) || 0, ok = (x) => count(x) >= x.target_per_period;
+    const doneN = d.done + habits.filter(ok).length, total = d.done + due.length + habits.length;
+    const minutes = life.sleep.filter((x) => x.duration_min >= 60 && dayKey(x.end_at) === t).reduce((a, x) => a + x.duration_min, 0);
+    const steps = life.steps.find((x) => dayKey(x.start_at) === t);
+    const buy = shopping?.list ? shopping.items.filter((x) => !x.checked).length : null;
+    const e = energyDays(readings).find((x) => x.day === t);
+    const date = new Date().toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Amsterdam" }).replace(/\./g, "");
     app.replaceChildren(h(`
-      <h1>${greeting()}</h1>
-      <div class="hero">
-        <div class="sub">${esc(dayName(new Date()))}</div>
-        <div class="big">${next ? esc(time(next.starts_at)) + " " + esc(next.title) : todays.length ? "Niets meer vandaag" : "Een vrije dag"}</div>
-        <div class="sub">${due.length ? `${due.length} ${due.length === 1 ? "taak" : "taken"} voor vandaag${late ? `, waarvan ${late} te laat` : ""}` : "Geen taken voor vandaag"}</div>
+      ${homeTabs(0)}
+      <div class="cols">
+        <div class="stack">
+          <div class="hero day"><div class="grow" style="flex:1;min-width:0"><div>${greeting()}</div><div class="date">${esc(date)}</div><div class="next">${next ? esc(time(next.starts_at) + "  " + next.title) : todays.some((x) => !x.all_day) ? "Niets meer vandaag" : "Een vrije dag"}</div></div>${ring(doneN, total)}</div>
+          <div class="card"><div class="head"><h2>Top 3</h2><a class="link" href="#/taken">${due.length > 3 ? `Alle ${due.length} taken` : "Alle taken"} ›</a></div><div id="due"></div></div>
+          ${habits.some((x) => !isWater(x)) ? `<div class="chips">${habits.filter((x) => !isWater(x)).map((x) => `<button class="chip" data-habit="${x.id}" aria-pressed="${ok(x)}">${ok(x) ? "✓ " : ""}${esc(x.title)}</button>`).join("")}</div>` : ""}
+          <div class="card strip">
+            <button data-water aria-label="Een glas water erbij"><b>${water ? count(water) : 0}/${water?.target_per_period || 8}</b><span>+ water</span></button>
+            <div><b>${minutes ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}` : "–"}</b><span>slaap</span></div>
+            <div><b>${steps ? num(+steps.value, 0) : "–"}</b><span>stappen</span></div>
+            <a href="#/meer/boodschappen"><b>${buy ?? "–"}</b><span>te kopen</span></a>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="card"><div class="head"><h2>Vandaag in je agenda</h2><a class="link" href="#/agenda">Week ›</a></div><div>${todays.map(eventRow).join("") || `<div class="empty-note">Geen afspraken.</div>`}</div></div>
+          ${e ? `<a class="tile" href="#/meer/energie" style="text-decoration:none"><div class="t">Energie vandaag</div><div class="v">${eur(e.kwh * PRICE_KWH + e.gas * PRICE_GAS, 2)}</div><div class="s">${num(e.kwh)} kWh stroom en ${num(e.gas, 2)} m³ gas</div></a>` : ""}
+        </div>
       </div>
-      <div class="grid">
-        ${tile("Taken", due.length ? String(due.length) : "Alles af", late ? `${late} te laat` : "voor vandaag", "#/taken", late > 0)}
-        ${tile("Agenda", String(todays.length), todays.length === 1 ? "afspraak vandaag" : "afspraken vandaag", "#/agenda")}
-        ${tile("Energie", e ? num(e.kwh) + " kWh" : "—", e ? `${eur(e.kwh * PRICE_KWH + e.gas * PRICE_GAS, 2)} vandaag` : "nog geen meting", "#/meer/energie")}
-        ${tile("Boodschappen", "Lijst", "bekijken en afvinken", "#/meer/boodschappen")}
-      </div>
-      ${todays.length ? `<div class="card"><h2>Vandaag</h2>${todays.map(eventRow).join("")}</div>` : ""}
-      ${due.length ? `<div class="card"><h2>Te doen</h2><div id="due"></div></div>` : ""}
     `));
-    if (due.length) taskList(document.getElementById("due"), due.slice(0, 6));
+    taskList(document.getElementById("due"), due.slice(0, 3), "Vandaag");
+    // Tikken telt meteen; één schrijfactie tegelijk, zodat snel tikken nooit een oude stand bewaart.
+    const set = (x, value) => {
+      if (today() !== t) return render();
+      life.logs = life.logs.filter((l) => !(l.habit_id === x.id && l.log_date === t)); life.logs.push({ habit_id: x.id, log_date: t, value });
+      cache.set("today", d); dirty++; rerun(d);
+      writes = writes.then(() => saveCount(x.id, t, value)).then(() => { dirty--; }, (err) => { console.error(err); dirty--; toast("Opslaan lukte niet"); cache.drop("today"); if (route() === "vandaag") setTimeout(viewToday); });
+    };
+    app.querySelectorAll("[data-habit]").forEach((b) => b.addEventListener("click", () => { const x = habits.find((y) => y.id === b.dataset.habit); set(x, ok(x) ? 0 : x.target_per_period); }));
+    app.querySelector("[data-water]").addEventListener("click", async (ev) => {
+      if (water) return set(water, Math.min(20, count(water) + 1));
+      ev.currentTarget.disabled = true;
+      const made = { id: crypto.randomUUID(), title: "Water", goal_id: null, target_per_period: 8 };
+      try { if (!DEMO) await q(sb.from("habits").insert({ id: made.id, title: made.title, target_per_period: 8 })); habits.push(made); set(made, 1); }
+      catch (err) { console.error(err); toast("Opslaan lukte niet"); viewToday(); }
+    });
+  });
+}
+let writes = Promise.resolve(), dirty = 0;
+async function saveCount(habit, day, value) {
+  if (DEMO) return;
+  if (value <= 0) await q(sb.from("habit_logs").delete().eq("habit_id", habit).eq("log_date", day));
+  else await q(sb.from("habit_logs").upsert({ habit_id: habit, log_date: day, value }, { onConflict: "habit_id,log_date" }));
+}
+
+/** Je doelen voor het jaar, met de gewoontes die erbij horen. Toevoegen en bijwerken doe je op je telefoon. */
+async function viewGoals() {
+  await withData("life", load.life, (life) => {
+    const t = today(), byHabit = new Map(); counts(life).forEach((v, k) => { const id = k.slice(0, -10); if (!byHabit.has(id)) byHabit.set(id, new Map()); byHabit.get(id).set(k.slice(-10), v); });
+    app.replaceChildren(h(`
+      ${homeTabs(2)}
+      <div class="flow">${life.goals.map((g) => {
+        const part = +g.target_value > 0 ? Math.min(1, +g.current_value / +g.target_value) : null;
+        const left = Math.round((new Date(g.ends_on + "T12:00:00Z") - new Date(t + "T12:00:00Z")) / 864e5);
+        const steps = life.habits.filter((x) => x.goal_id === g.id);
+        return `<section><div class="card"><div class="head"><h2>${esc(g.title)}</h2><span class="sub">${left < 0 ? "voorbij" : left === 0 ? "vandaag" : `nog ${left} ${left === 1 ? "dag" : "dagen"}`}</span></div>
+          ${part != null ? `<div><b style="font-size:1.7rem">${Math.floor(part * 100)}%</b> <span class="sub">${num(+g.current_value, 0)} van ${num(+g.target_value, 0)} ${esc(g.unit || "")}</span></div><div class="meter"><i style="width:${part * 100}%"></i></div>` : ""}
+          ${steps.length ? `<div>${steps.map((x) => { const s = streakOf(byHabit.get(x.id) || new Map(), x.target_per_period, t); return `<div class="row"><div class="grow title">${esc(x.title)}</div><div class="when">${s ? `${s} ${s === 1 ? "dag" : "dagen"} op rij` : "nog niet begonnen"}</div></div>`; }).join("")}</div>` : ""}
+        </div></section>`; }).join("") || `<div class="card"><div class="empty-note">Nog geen doelen voor ${yearNow()}. Voeg ze toe op je telefoon.</div></div>`}</div>`));
   });
 }
 
@@ -189,12 +275,12 @@ async function completeTask(t) {
   if (reminders[0] && t.due_at) await q(sb.from("reminders").insert({ task_id: id, title: t.title, remind_at: new Date(+next + (new Date(reminders[0].remind_at) - new Date(t.due_at))).toISOString() }));
 }
 
-function taskList(root, items) {
+function taskList(root, items, under = "") {
   root.replaceChildren(h(items.map((x) => `
     <div class="row" data-id="${x.id}">
       <button class="check" aria-label="${esc(x.title)} afvinken"></button>
       <div class="grow"><div class="title">${esc(x.title)}</div>${x.rrule ? `<div class="sub">komt terug</div>` : ""}</div>
-      <div class="when ${x.due_at && dayKey(x.due_at) < today() ? "err" : ""}">${esc(dueLabel(x))}</div>
+      <div class="when ${x.due_at && dayKey(x.due_at) < today() ? "err" : ""}">${esc(under ? dueLabel(x).replace(new RegExp("^" + under + " ?", "i"), "") : dueLabel(x))}</div>
     </div>`).join("") || `<div class="empty-note">Niets te doen.</div>`));
   root.querySelectorAll(".check").forEach((b) => b.addEventListener("click", async () => {
     const row = b.closest(".row"); const id = row.dataset.id;
@@ -208,47 +294,66 @@ function taskList(root, items) {
   }));
 }
 
+let taskFilter = 0;
 async function viewTasks() {
   await withData("tasks", load.tasks, (tasks) => {
-    const t = today();
-    const groups = [
-      ["Vandaag en eerder", tasks.filter((x) => x.due_at && dayKey(x.due_at) <= t)],
-      ["Binnenkort", tasks.filter((x) => x.due_at && dayKey(x.due_at) > t)],
-      ["Zonder datum", tasks.filter((x) => !x.due_at)],
-    ].filter(([, l]) => l.length);
+    if (app.querySelector("#add input")?.value) return; // niet onder je handen vandaan verversen
+    const t = today(), top = tasks.filter((x) => !x.parent_task_id);
+    const shown = top.filter((x) => taskFilter === 0 || (taskFilter === 1 ? x.due_at && dayKey(x.due_at) <= t : x.due_at));
+    const groups = groupTasks(shown, t);
     app.replaceChildren(h(`
-      <h1>Taken</h1>
-      <form class="add card" style="flex-direction:row" id="add"><input name="t" placeholder="Nieuwe taak" autocomplete="off" aria-label="Nieuwe taak" maxlength="500"><button class="btn">Voeg toe</button></form>
-      ${groups.map(([n], i) => `<div class="label">${n}</div><div class="card" id="g${i}"></div>`).join("") || `<div class="card"><div class="empty-note">Alles is af. Lekker.</div></div>`}
+      ${header("Taken")}
+      <div class="seg page-seg" role="group">${["Alles", "Vandaag", "Gepland"].map((n, i) => `<button data-f="${i}" aria-pressed="${i === taskFilter}">${n}</button>`).join("")}</div>
+      <form class="add" id="add"><input name="t" placeholder="${taskFilter === 1 ? "Taak voor vandaag toevoegen" : "Snel een taak toevoegen"}" autocomplete="off" aria-label="Nieuwe taak" maxlength="500"><button class="btn">Voeg toe</button></form>
+      <div class="flow">${groups.map(([n, l], i) => `<section><div class="label ${n === "Moet" ? "err" : ""}">${n} ${l.length}</div><div class="card"><div id="g${i}"></div></div></section>`).join("") || `<div class="card"><div class="empty-note">Alles is af. Lekker.</div></div>`}</div>
     `));
-    groups.forEach(([, l], i) => taskList(document.getElementById("g" + i), l));
+    groups.forEach(([n, l], i) => taskList(document.getElementById("g" + i), l, n));
+    app.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { taskFilter = +b.dataset.f; viewTasks(); }));
     document.getElementById("add").addEventListener("submit", async (ev) => {
       ev.preventDefault(); const inp = ev.target.t; const title = inp.value.trim(); if (!title) return;
       inp.value = "";
-      try { if (DEMO) demoData.tasks.push({ id: crypto.randomUUID(), title, due_at: null, due_all_day: true }); else await q(sb.from("tasks").insert({ title, origin: "manual" })); sessionStorage.clear(); viewTasks(); }
+      const due = taskFilter === 1 ? { due_at: new Date(today() + "T00:00:00").toISOString(), due_all_day: true } : {};
+      try { if (DEMO) demoData.tasks.push({ id: crypto.randomUUID(), title, due_at: null, due_all_day: true, ...due }); else await q(sb.from("tasks").insert({ title, origin: "manual", ...due })); sessionStorage.clear(); viewTasks(); }
       catch (e) { console.error(e); inp.value = title; toast("Opslaan lukte niet"); }
     });
   });
 }
 
+/** Je week zoals in de app: op de computer als raster met uren, op een smal scherm als lijst. */
+let monday = null;
 async function viewAgenda() {
-  await withData("agenda", () => load.events(14), (events) => {
-    const byDay = new Map();
-    events.forEach((e) => { const k = dayKey(e.starts_at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(e); });
+  monday ??= mondayOf(today());
+  const from = monday, wide = matchMedia("(min-width: 900px)").matches;
+  await withData("week:" + from, () => load.events(7, from), (events) => {
+    if (from !== monday) return;
+    const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(from, i)), t = today();
+    const name = (d, o) => new Date(d + "T12:00:00").toLocaleDateString("nl-NL", o).replace(/\./g, "");
+    const min = (iso) => { const [a, b] = time(iso).split(":"); return +a * 60 + +b; };
+    const timed = days.map((d) => events.filter((e) => !e.all_day && onDay(e, d)).map((e) => ({ e, a: dayKey(e.starts_at) < d ? 0 : min(e.starts_at), b: dayKey(e.ends_at) > d ? 1440 : min(e.ends_at) })));
+    const nowMin = min(new Date()), all = timed.flat();
+    const first = Math.min(7, ...all.map((x) => Math.floor(x.a / 60))), last = Math.max(21, ...all.map((x) => Math.ceil(x.b / 60))), rows = last - first, y = (m) => ((m - first * 60) / 60) * 44;
+    const grid = () => `<div class="card week" style="--rows:${rows}">
+      <div></div>${days.map((d) => `<div class="dayhead ${d === t ? "now" : ""}">${esc(name(d, { weekday: "short" }))}<b>${+d.slice(8)}</b></div>`).join("")}
+      <div></div>${days.map((d) => `<div class="all">${events.filter((e) => e.all_day && onDay(e, d)).map((e) => `<div class="ev" title="${esc(e.title)}"><b>${esc(e.title)}</b></div>`).join("")}</div>`).join("")}
+      <div class="hours">${Array.from({ length: rows - 1 }, (_, i) => `<span style="top:${(i + 1) * 44}px">${first + i + 1}:00</span>`).join("")}</div>
+      ${days.map((d, i) => `<div class="col">${d === t && nowMin >= first * 60 && nowMin <= last * 60 ? `<div class="nowline" style="top:${y(nowMin)}px"></div>` : ""}${layout(timed[i]).map((x) => `<div class="ev" title="${esc(`${time(x.e.starts_at)}–${time(x.e.ends_at)} ${x.e.title}${x.e.location_text ? ", " + x.e.location_text : ""}`)}" style="top:${y(x.a) + 1}px;height:${Math.max(24, y(x.b) - y(x.a) - 2)}px;left:calc(${(x.col / x.cols) * 100}% + 2px);width:calc(${100 / x.cols}% - 4px)"><b>${esc(x.e.title)}</b>${x.b - x.a >= 45 ? esc(time(x.e.starts_at)) : ""}</div>`).join("")}</div>`).join("")}
+    </div>`;
+    const list = () => days.filter((d) => events.some((e) => onDay(e, d))).map((d) => `<div class="label">${d === t ? "Vandaag" : esc(name(d, { weekday: "long", day: "numeric", month: "long" }))}</div><div class="card"><div>${events.filter((e) => onDay(e, d)).map(eventRow).join("")}</div></div>`).join("") || `<div class="card"><div class="empty-note">Niets deze week. Ruimte genoeg.</div></div>`;
     app.replaceChildren(h(`
-      <h1>Agenda</h1>
-      ${[...byDay.entries()].map(([d, l]) => `<div class="label">${d === today() ? "Vandaag" : esc(dayName(d + "T12:00:00"))}</div><div class="card">${l.map(eventRow).join("")}</div>`).join("")
-        || `<div class="card"><div class="empty-note">De komende twee weken staat er niets. Ruimte genoeg.</div></div>`}
-    `));
+      ${header(`${name(days[0], { day: "numeric", month: "short" })} – ${name(days[6], { day: "numeric", month: "short" })}`, null, `${from === mondayOf(t) ? "" : `<button class="link" data-w="0">Vandaag</button>`}<button class="icon-btn" data-w="-7" aria-label="Vorige week">‹</button><button class="icon-btn" data-w="7" aria-label="Volgende week">›</button>`)}
+      ${wide ? grid() : list()}`));
+    app.querySelectorAll("[data-w]").forEach((b) => b.addEventListener("click", () => { monday = +b.dataset.w ? addDays(monday, +b.dataset.w) : mondayOf(today()); viewAgenda(); }));
   });
 }
+matchMedia("(min-width: 900px)").addEventListener("change", () => { if (route() === "agenda") viewAgenda(); });
 
 async function viewMoney() {
   await withData("money", load.money, (money) => {
     const s = monthStory(money);
     const left = s.income - s.spent;
     app.replaceChildren(h(`
-      <h1>Geld</h1>
+      ${header("Geld")}
+      <div class="cols"><div class="stack">
       <div class="hero">
         <div class="sub">Op je rekeningen</div>
         <div class="big">${eur(s.balance)}</div>
@@ -258,23 +363,24 @@ async function viewMoney() {
         ${tile("Binnen", eur(s.income), "deze maand", "#/geld")}
         ${tile("Uitgegeven", eur(s.spent), s.fixed ? `waarvan ${eur(s.fixed)} vaste lasten` : "deze maand", "#/geld")}
       </div>
-      ${s.top.length ? `<div class="card"><h2>Waar het heen ging</h2>${s.top.map(([k, v]) => `<div class="row"><div class="grow title">${esc(k)}</div><div class="amount">${eur(v)}</div></div>`).join("")}</div>` : ""}
-      <div class="card"><h2>Laatste bij- en afschrijvingen</h2>
+      ${s.top.length ? `<div class="card"><h2>Waar het heen ging</h2><div>${s.top.map(([k, v]) => `<div class="row"><div class="grow title">${esc(k)}</div><div class="amount">${eur(v)}</div></div>`).join("")}</div></div>` : ""}
+      ${money.accounts.length ? `<div class="card"><h2>Rekeningen</h2><div>${money.accounts.map((a) => `<div class="row"><div class="grow title">${esc(a.name)}</div><div class="amount">${a.balance != null ? eur(+a.balance, 2) : "—"}</div></div>`).join("")}</div></div>` : ""}
+      </div><div class="stack">
+      <div class="card"><h2>Laatste bij- en afschrijvingen</h2><div>
         ${s.recent.map((t) => `<div class="row"><div class="grow"><div class="title">${esc(whoOf(t))}</div><div class="sub">${esc(shortDay(t.booked_on + "T12:00:00"))}</div></div><div class="amount ${t.amount > 0 ? "in" : ""}">${t.amount > 0 ? "+" : ""}${eur(+t.amount, 2)}</div></div>`).join("") || `<div class="empty-note">Nog geen transacties.</div>`}
-      </div>
-      ${money.accounts.length ? `<div class="label">Rekeningen</div><div class="card">${money.accounts.map((a) => `<div class="row"><div class="grow title">${esc(a.name)}</div><div class="amount">${a.balance != null ? eur(+a.balance, 2) : "—"}</div></div>`).join("")}</div>` : ""}
+      </div></div></div></div>
     `));
   });
 }
 
 function viewMore() {
   app.replaceChildren(h(`
-    <h1>Meer</h1>
+    ${header("Meer")}
     <div class="grid">
       ${tile("Energie", "Stroom en gas", "per dag, met kosten", "#/meer/energie")}
       ${tile("Boodschappen", "Lijst", "toevoegen en afvinken", "#/meer/boodschappen")}
       ${tile("Uiterlijk", "Stijl en kleur", "licht, donker, zwart", "#/meer/uiterlijk")}
-      ${tile("Op je iPhone", "Installeren", "als app op je beginscherm", "#/meer/uiterlijk")}
+      ${tile("Als app", "Installeren", "op je computer of iPhone", "#/meer/uiterlijk")}
     </div>
     <div class="card">
       <div class="sub">Je dagboek en ideeën blijven op je telefoon. Die zijn versleuteld en worden hier niet geopend.</div>
@@ -292,9 +398,8 @@ async function viewEnergy() {
     const avg = full.length ? full.reduce((s, d) => s + d.kwh, 0) / full.length : 0;
     const max = Math.max(...days.map((d) => d.kwh), avg, 0.1);
     app.replaceChildren(h(`
-      <a class="link" href="#/meer">‹ Meer</a>
-      <h1>Energie</h1>
-      <div class="grid">
+      ${header("Energie", "#/meer")}
+      <div class="grid four">
         ${tile("Vandaag", t ? num(t.kwh) + " kWh" : "—", t ? `zoveel als ${Math.round(t.kwh / 0.1)} keer water koken` : "nog geen meting", "#/meer/energie")}
         ${tile("Gas vandaag", t ? num(t.gas, 2) + " m³" : "—", t ? `zo'n ${Math.max(0, Math.round(t.gas / 0.4))} keer douchen` : "", "#/meer/energie")}
         ${tile("Gemiddeld", avg ? num(avg) + " kWh" : "—", avg ? `${eur(avg * PRICE_KWH * 30)} per maand aan stroom` : "per hele dag", "#/meer/energie")}
@@ -303,7 +408,7 @@ async function viewEnergy() {
       <div class="card"><h2>Stroom per dag</h2>
         ${days.length ? `<div class="bars" role="img" aria-label="Stroomverbruik per dag, laatste ${days.length} dagen">
           ${days.map((d) => `<div class="b" tabindex="0" style="height:${(d.kwh / max) * 100}%" data-tip="${esc(shortDay(d.day + "T12:00:00"))}: ${num(d.kwh)} kWh${d.gas ? ", " + num(d.gas, 2) + " m³ gas" : ""}${d.hours < 20 ? " (deels gemeten)" : ""}"></div>`).join("")}
-          ${avg ? `<div class="avg" style="bottom:${(avg / max) * 132}px" title="gemiddeld"></div>` : ""}
+          ${avg ? `<div class="avg" style="bottom:calc((100% - 8px) * ${avg / max})" title="gemiddeld"></div>` : ""}
         </div>
         <div class="axis"><span>${esc(shortDay(days[0].day + "T12:00:00"))}</span><span>gestreept = gemiddeld</span><span>vandaag</span></div>
         <table class="sr-only" style="position:absolute;left:-9999px"><caption>Stroom per dag</caption>${days.map((d) => `<tr><th>${d.day}</th><td>${num(d.kwh)} kWh</td><td>${num(d.gas, 2)} m³</td></tr>`).join("")}</table>`
@@ -317,10 +422,9 @@ async function viewEnergy() {
 async function viewShopping() {
   await withData("shopping", load.shopping, ({ list, items }) => {
     app.replaceChildren(h(`
-      <a class="link" href="#/meer">‹ Meer</a>
-      <h1>Boodschappen</h1>
-      ${list ? `<form class="add card" style="flex-direction:row" id="add"><input name="t" placeholder="Wat moet er nog in huis?" autocomplete="off" aria-label="Product toevoegen" maxlength="200"><button class="btn">Voeg toe</button></form>
-      <div class="card" id="items">${items.map((x) => `<div class="row ${x.checked ? "done" : ""}" data-id="${x.id}"><button class="check ${x.checked ? "on" : ""}" aria-label="${esc(x.name)} ${x.checked ? "terugzetten" : "afvinken"}" aria-pressed="${x.checked}"></button><div class="grow title">${esc(x.name)}</div>${x.quantity ? `<div class="when">${esc(num(x.quantity, 0))} ${esc(x.unit || "")}</div>` : ""}</div>`).join("") || `<div class="empty-note">De lijst is leeg.</div>`}</div>`
+      ${header("Boodschappen", "#/meer")}
+      ${list ? `<form class="add" id="add"><input name="t" placeholder="Wat moet er nog in huis?" autocomplete="off" aria-label="Product toevoegen" maxlength="200"><button class="btn">Voeg toe</button></form>
+      <div class="card"><div id="items">${items.map((x) => `<div class="row ${x.checked ? "done" : ""}" data-id="${x.id}"><button class="check ${x.checked ? "on" : ""}" aria-label="${esc(x.name)} ${x.checked ? "terugzetten" : "afvinken"}" aria-pressed="${x.checked}"></button><div class="grow title">${esc(x.name)}</div>${x.quantity ? `<div class="when">${esc(num(x.quantity, 0))} ${esc(x.unit || "")}</div>` : ""}</div>`).join("") || `<div class="empty-note">De lijst is leeg.</div>`}</div></div>`
       : `<div class="card"><div class="empty-note">Je hebt nog geen boodschappenlijst. Maak er een in de app op je telefoon.</div></div>`}
     `));
     document.querySelectorAll("#items .check").forEach((b) => b.addEventListener("click", async () => {
@@ -344,22 +448,25 @@ function viewLook() {
   const styles = [["soft", "Zacht", "Ronde kaarten die zweven"], ["clean", "Strak", "Vlak, dunne lijnen, rustig"], ["compact", "Compact", "Meer op je scherm"], ["playful", "Speels", "Extra rond met een vleugje kleur"]];
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   app.replaceChildren(h(`
-    <a class="link" href="#/meer">‹ Meer</a>
-    <h1>Uiterlijk</h1>
+    ${header("Uiterlijk", "#/meer")}
     <div class="label">Licht of donker</div>
-    <div class="card">${seg("mode", [["auto", "Auto"], ["light", "Licht"], ["dark", "Donker"], ["black", "Zwart"]])}</div>
+    <div class="card">${seg("mode", [["glow", "Gloed"], ["auto", "Auto"], ["light", "Licht"], ["dark", "Donker"], ["black", "Zwart"]])}</div>
     <div class="label">Stijl</div>
     <div class="card"><div class="styles">${styles.map(([v, n, d]) => `<button class="style-opt" data-k="style" data-v="${v}" aria-pressed="${l.style === v}"><b>${n}</b><span>${d}</span></button>`).join("")}</div></div>
-    <div class="label">Kleur</div>
-    <div class="card"><div class="swatches">${accents.map(([v, n, c]) => `<button class="swatch" data-k="accent" data-v="${v}" aria-pressed="${l.accent === v}" aria-label="${n}" style="background:${c}">${l.accent === v ? "✓" : ""}</button>`).join("")}</div></div>
+    ${l.mode === "glow" ? "" : `<div class="label">Kleur</div>
+    <div class="card"><div class="swatches">${accents.map(([v, n, c]) => `<button class="swatch" data-k="accent" data-v="${v}" aria-pressed="${l.accent === v}" aria-label="${n}" style="background:${c}">${l.accent === v ? "✓" : ""}</button>`).join("")}</div></div>`}
     <div class="label">Tekst</div>
     <div class="card">${seg("text", [["small", "Klein"], ["normal", "Normaal"], ["large", "Groot"]])}</div>
-    ${standalone ? "" : `<div class="label">Op je iPhone</div><div class="card"><div>Open deze pagina in Safari, tik op de deelknop <b>⬆︎</b> en kies <b>Zet op beginscherm</b>. Dan opent LifeOS als een gewone app, zonder adresbalk.</div></div>`}
+    ${standalone ? "" : `<div class="label">Als app</div><div class="card"><div>Op de computer: klik in Chrome of Edge rechts in de adresbalk op het installeer-icoon. LifeOS krijgt dan een eigen venster.</div><div>Op je iPhone: open deze pagina in Safari, tik op de deelknop <b>⬆︎</b> en kies <b>Zet op beginscherm</b>. Dan opent LifeOS als een gewone app, zonder adresbalk.</div></div>`}
   `));
   app.querySelectorAll("[data-k]").forEach((b) => b.addEventListener("click", () => { setLook(b.dataset.k, b.dataset.v); viewLook(); }));
 }
 
 // ---------- kleine onderdelen ----------
+/** Kop van elk scherm: pijl terug, titel, knoppen rechts. De computer heeft het menu links, dus daar is de pijl niet nodig. */
+function header(title, back = null, actions = "") {
+  return `<div class="bar-top">${back ? `<a class="back only-narrow" href="${back}" aria-label="Terug">‹</a>` : ""}<h1>${esc(title)}</h1>${actions}</div>`;
+}
 function tips(root) {
   let tip;
   const show = (el) => { hide(); tip = document.createElement("div"); tip.className = "tip"; tip.textContent = el.dataset.tip; document.body.append(tip);
@@ -407,16 +514,18 @@ let currentRoute = "";
 const route = () => (location.hash.replace(/^#\/?/, "") || "vandaag");
 
 function drawTabs(r) {
-  const top = r.split("/")[0];
+  const [top, sub] = r.split("/"), at = (on) => (on ? 'aria-current="page"' : "");
   tabs.hidden = false;
-  tabs.replaceChildren(h(Object.entries(ROUTES).map(([k, v]) => `<a href="#/${k}" ${k === top ? 'aria-current="page"' : ""}><span class="i" aria-hidden="true">${v.icon}</span>${v.label}</a>`).join("")));
+  tabs.replaceChildren(h(`<div class="name">LifeOS</div>` + Object.entries(ROUTES).map(([k, v]) => `<a href="#/${k}" ${v.narrow ? 'class="narrow"' : ""} ${at(k === top)}>${v.icon}${v.label}</a>`).join("")
+    + [["energie", "Energie"], ["boodschappen", "Boodschappen"], ["uiterlijk", "Uiterlijk"]].map(([k, n]) => `<a class="wide" href="#/meer/${k}" ${at(top === "meer" && sub === k)}>${ICONS[k]}${n}</a>`).join("")
+    + (DEMO ? "" : `<a class="wide" href="#/meer" ${at(r === "meer")} style="margin-top:auto">${ROUTES.meer.icon}Meer</a>`)));
 }
 
-function render() {
+function render(quiet) {
   const r = route(); currentRoute = r;
   const [top, sub] = r.split("/");
   drawTabs(r);
-  window.scrollTo(0, 0);
+  if (quiet !== true) window.scrollTo(0, 0);
   if (top === "meer" && SUB[sub]) return SUB[sub]();
   (ROUTES[top] || ROUTES.vandaag).render();
 }
@@ -427,6 +536,9 @@ async function start() {
     if (!data.session) return viewLogin();
   }
   window.onhashchange = render;
+  // Op de computer blijft dit venster vaak open staan: kom je terug, dan ververst het stil.
+  let left = 0;
+  document.addEventListener("visibilitychange", () => { if (document.hidden) left = Date.now(); else if (Date.now() - left > 6e4 && document.activeElement?.tagName !== "INPUT") render(true); });
   render();
 }
 
