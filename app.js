@@ -3,7 +3,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
-import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear } from "./home.js";
+import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes } from "./home.js";
 
 const { createClient } = window.supabase; // supabase.js 2.49.1, zelf meegeleverd zodat er geen code van een andere site draait
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -86,11 +86,17 @@ const load = {
     const [habits, logs, goals, sleep, steps] = await Promise.all([
       q(sb.from("habits").select("id,title,goal_id,target_per_period").eq("active", true).is("deleted_at", null).order("created_at")),
       q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", since).order("log_date", { ascending: false }).limit(1000)),
-      q(sb.from("goals").select("id,title,starts_on,ends_on,target_value,unit,current_value").eq("status", "active").is("deleted_at", null).order("created_at")),
+      q(sb.from("goals").select("id,title,measure,starts_on,ends_on,target_value,unit,current_value").eq("status", "active").is("deleted_at", null).order("created_at")),
       q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", week)).catch(() => []),
       q(sb.from("health_metrics").select("start_at,value").eq("metric", "steps").eq("aggregation", "day_total").gte("start_at", week)).catch(() => []),
     ]);
     return { habits, logs, goals, sleep, steps };
+  },
+  /** Vakanties en andere lange afspraken tot het eind van je doelenjaar. */
+  async trips() {
+    if (DEMO) return demoData.trips;
+    const t = today(), end = focusYear(t) + 1 + "-01-01";
+    return tripsOf(await load.events(Math.round((new Date(end) - new Date(t)) / 864e5), t));
   },
   async doneToday() {
     if (DEMO) return demoData.doneToday;
@@ -229,11 +235,28 @@ async function saveCount(habit, day, value) {
 }
 
 /** Je doelen voor het jaar, met de gewoontes die erbij horen. Toevoegen en bijwerken doe je op je telefoon. */
+const dayText = (d) => new Date(d + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "short" }).replace(/\./g, "");
+
+/** Al je doelen met een datum op één tijdlijn. Dik is de laatste vier weken; de gekleurde baan is waar het botst. */
+function yearCards(goals, trips, t) {
+  if (!goals.length) return "";
+  const y = yearNow(), list = dated(goals, t), found = clashes(goals, trips, t), at = (d) => (yearPart(d, y) * 100).toFixed(2), open = goals.filter((g) => !hasDate(g)).length;
+  const band = (a, b, cls) => `<i class="${cls}" style="left:${at(a)}%;width:max(8px, ${(at(b) - at(a)).toFixed(2)}%)"></i>`;
+  if (!list.length) return `<div class="card"><h2>Je jaar</h2><div class="sub">Geef je doelen hieronder een datum, dan zie je hier waar ze botsen.</div></div>`;
+  return `<div class="cols"><div class="card"><h2>Je jaar</h2>
+      <div class="line-row heads"><span></span><div class="quarters">${["jan", "apr", "jul", "okt"].map((n) => `<span>${n}</span>`).join("")}</div></div>
+      ${list.map((g) => `<div class="line-row"><div><b>${esc(g.title)}</b> <span class="sub">${esc(dayText(g.ends_on))}</span></div><div class="track">${found.map((c) => band(c.from, c.to, "clash")).join("")}${band(finalFrom(g), g.ends_on, "final")}<i class="end" style="left:${at(g.ends_on)}%"></i></div></div>`).join("")}
+      <div class="sub">Dik = de laatste vier weken.${open ? ` Nog zonder datum: ${open}.` : ""}</div></div>
+    <div class="card"><h2>${found.length ? "Hier botst het" : "Botsingen"}</h2>${found.map((c) => `<div class="clash-note"><span class="err">${esc(dayText(c.from))} – ${esc(dayText(c.to))}</span><b>${esc(c.title)}</b><span class="sub">${esc(c.advice)}</span></div>`).join("") || `<div>Niets botst. Je doelen zitten ver genoeg uit elkaar.</div>`}</div></div>`;
+}
+
 async function viewGoals() {
-  await withData("life", load.life, (life) => {
-    const t = today(), byHabit = new Map(); counts(life).forEach((v, k) => { const id = k.slice(0, -10); if (!byHabit.has(id)) byHabit.set(id, new Map()); byHabit.get(id).set(k.slice(-10), v); });
+  await withData("goals", async () => { const [life, trips] = await Promise.all([load.life(), load.trips().catch(() => [])]); return { life, trips }; }, (all) => {
+    if (document.activeElement?.type === "date") return; // niet onder je handen vandaan verversen
+    const { life, trips } = all, t = today(), byHabit = new Map(); counts(life).forEach((v, k) => { const id = k.slice(0, -10); if (!byHabit.has(id)) byHabit.set(id, new Map()); byHabit.get(id).set(k.slice(-10), v); });
     app.replaceChildren(h(`
       ${homeTabs(2)}
+      ${yearCards(life.goals, trips, t)}
       <div class="flow">${life.goals.map((g) => {
         const part = +g.target_value > 0 ? Math.min(1, +g.current_value / +g.target_value) : null;
         const left = Math.round((new Date(g.ends_on + "T12:00:00Z") - new Date(t + "T12:00:00Z")) / 864e5);
@@ -241,7 +264,22 @@ async function viewGoals() {
         return `<section><div class="card"><div class="head"><h2>${esc(g.title)}</h2><span class="sub">${left < 0 ? "voorbij" : left === 0 ? "vandaag" : `nog ${left} ${left === 1 ? "dag" : "dagen"}`}</span></div>
           ${part != null ? `<div><b style="font-size:1.7rem">${Math.floor(part * 100)}%</b> <span class="sub">${num(+g.current_value, 0)} van ${num(+g.target_value, 0)} ${esc(g.unit || "")}</span></div><div class="meter"><i style="width:${part * 100}%"></i></div>` : ""}
           ${steps.length ? `<div>${steps.map((x) => { const s = streakOf(byHabit.get(x.id) || new Map(), x.target_per_period, t); return `<div class="row"><div class="grow title">${esc(x.title)}</div><div class="when">${s ? `${s} ${s === 1 ? "dag" : "dagen"} op rij` : "nog niet begonnen"}</div></div>`; }).join("")}</div>` : ""}
+          ${isFixed(g) ? "" : `<div class="goal-date"><label class="sub" for="d-${g.id}">Klaar op</label><input type="date" id="d-${g.id}" data-goal="${g.id}" min="${t}" value="${hasDate(g) ? esc(g.ends_on) : ""}"></div>`}
         </div></section>`; }).join("") || `<div class="card"><div class="empty-note">Nog geen doelen voor ${yearNow()}. Voeg ze toe op je telefoon.</div></div>`}</div>`));
+    // Leegmaken betekent weer: het hele jaar. Pas opslaan als je klaar bent, want tijdens het typen is een datum nog half.
+    app.querySelectorAll("[data-goal]").forEach((i) => {
+      i.addEventListener("keydown", (ev) => { if (ev.key === "Enter") i.blur(); });
+      const save = async () => {
+        const g = life.goals.find((x) => x.id === i.dataset.goal), day = i.value || yearNow() + "-12-31";
+        if (i.validity.badInput || day === g.ends_on || day < t) return;
+        const next = { ends_on: day, starts_on: g.starts_on && g.starts_on > day ? day : g.starts_on };
+        i.disabled = true;
+        try { if (!DEMO) await q(sb.from("goals").update(next).eq("id", g.id)); Object.assign(g, next); cache.set("goals", all); }
+        catch (err) { console.error(err); toast("Datum opslaan lukte niet"); }
+        if (route() === "vandaag/doelen") viewGoals();
+      };
+      i.addEventListener("blur", save);
+    });
   });
 }
 
