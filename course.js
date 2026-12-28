@@ -19,6 +19,16 @@ export function coursePlace(start, today, size) {
   return { index: days % size, round: Math.floor(days / size) + 1 };
 }
 
+/** De hoeveelste dag sinds je begon; je eerste opdracht is dag 1. */
+export const dayNumber = (start, today) => Math.max(0, daysBetween(start, today)) + 1;
+
+/** Wat je vandaag al deed. Null als er nog niets is. */
+export function doneToday(f, done, today) {
+  const min = f.trained?.[today] || 0, n = f.doneTasks.filter(([, d]) => d === today).length;
+  const parts = [min > 0 && `${min} min getraind`, done && "opdracht gedaan", n > 0 && `${n} ${n === 1 ? "taak" : "taken"} af`].filter(Boolean);
+  return parts.length ? "Vandaag: " + parts.join(", ") : null;
+}
+
 /** Gelukscore 1 tot 10 uit de avondcheck-in, zie CheckIn.kt. */
 export function happiness({ mood, energy, stress, satisfaction }) {
   const parts = [[mood, 2], [satisfaction, 2], [energy, 1], [stress == null ? null : 6 - stress, 1]].filter(([v]) => v != null);

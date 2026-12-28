@@ -2,7 +2,7 @@
 // Het dagboek blijft op je telefoon: dat is versleuteld en wordt hier nooit geladen.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
-import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, detailOf, facts, totalOf, yearAhead } from "./course.js";
+import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, facts, totalOf, yearAhead } from "./course.js";
 import * as notes from "./notes.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear } from "./home.js";
@@ -337,7 +337,8 @@ function courseState(raw) {
   const habit = raw.habits.find((x) => x.title === COURSE_HABIT);
   const list = areas(f, raw.habits, counts, raw.goals, t, dayKey);
   const written = new Map((raw.written || []).map((l) => [l.log_date, l]));
-  return { f, list, written, detail: (n) => detailOf(n, list, f, raw.habits, counts, raw.goals, t, dayKey), total: totalOf(list), year: yearAhead(f), habit, done: (habit && counts[habit.id]?.[t] >= 1) || false, place: coursePlace(habit ? dayKey(habit.created_at) : null, t, book.chapters.length) };
+  const done = (habit && counts[habit.id]?.[t] >= 1) || false, start = habit ? dayKey(habit.created_at) : null;
+  return { day1: start ? dayNumber(start, t) : null, did: doneToday(f, done, t), f, list, written, detail: (n) => detailOf(n, list, f, raw.habits, counts, raw.goals, t, dayKey), total: totalOf(list), year: yearAhead(f), habit, done, place: coursePlace(start, t, book.chapters.length) };
 }
 
 /** Bewaart of je de opdracht deed en, met een tekst erbij, wat je schreef. De rij blijft altijd staan, zodat je tekst nooit verdwijnt. */
@@ -363,7 +364,7 @@ function courseTop(s) {
   return `<div class="life">
     <a class="hero chapter" href="#/leven"><div class="kicker">${esc(chapterLabel(s.place))}</div><div class="serif t1">${esc(ch.title)}</div><p>${esc(ch.lead)}</p><span class="go">${s.done ? "✓ Gedaan vandaag" : "Lees je hoofdstuk"}</span></a>
     <div class="card standing">
-      <a class="total" href="#/leven/stand"><span class="serif">${showPct(s.total)}</span><div><b>Zover ben je</b><div class="sub">${s.list.filter((a) => a.percent != null).length} van ${s.list.length} kanten gemeten</div></div></a>
+      <a class="total" href="#/leven/stand"><span class="serif">${showPct(s.total)}</span><div><b>${s.day1 ? `Dag ${s.day1} van je nieuwe begin` : "Zover ben je"}</b><div class="sub">${s.did ?? `${s.list.filter((a) => a.percent != null).length} van ${s.list.length} kanten gemeten`}</div></div></a>
       <div class="six">${s.list.map((a) => `<a href="#/leven/stand/${a.name}"><div class="nm"><span>${esc(a.name)}</span><b>${showPct(a.percent)}</b></div>${meter(a.percent)}</a>`).join("")}</div>
     </div></div>`;
 }
