@@ -2,7 +2,8 @@
 // Het dagboek blijft op je telefoon: dat is versleuteld en wordt hier nooit geladen.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
-import { COURSE_HABIT, areas, coursePlace, facts, totalOf, yearAhead } from "./course.js";
+import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, detailOf, facts, totalOf, yearAhead } from "./course.js";
+import * as notes from "./notes.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear } from "./home.js";
 
@@ -308,21 +309,25 @@ async function loadCourse() {
   await loadBook();
   const t = today();
   const opt = (p) => p.catch((e) => { console.error(e); return null; }); // onbekend is geen nul
-  if (DEMO) return { ...demoData.life, ...demoData.course, tasks: demoData.tasks, money: demoData.money };
+  if (DEMO) return { ...demoData.life, ...demoData.course, tasks: demoData.tasks, money: demoData.money, written: demoData.life.logs.filter((l) => l.habit_id === "c") };
   const since = (n) => new Date(addDays(t, -n) + "T00:00:00").toISOString();
   const [habits, goals, tasks, done, moods, sleep, steps, workouts, money] = await Promise.all([
     q(sb.from("habits").select("id,title,target_per_period,created_at").eq("active", true).is("deleted_at", null).order("created_at")),
-    q(sb.from("goals").select("title,target_value,current_value").eq("status", "active").is("deleted_at", null)),
+    q(sb.from("goals").select("title,target_value,current_value,unit").eq("status", "active").is("deleted_at", null)),
     load.tasks(),
-    opt(q(sb.from("tasks").select("parent_task_id,priority,rrule,completed_at").is("deleted_at", null).eq("status", "done").gte("completed_at", since(28)).limit(1000))),
+    opt(q(sb.from("tasks").select("title,parent_task_id,priority,rrule,completed_at").is("deleted_at", null).eq("status", "done").gte("completed_at", since(28)).limit(1000))),
     opt(q(sb.from("journal_moods").select("mood_date,mood,energy,stress,satisfaction").gte("mood_date", addDays(t, -14)))),
     opt(q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", since(14)))),
     opt(q(sb.from("health_metrics").select("start_at,value").eq("metric", "steps").eq("aggregation", "day_total").gte("start_at", since(14)).order("start_at"))),
     opt(q(sb.from("workouts").select("start_at,duration_min,sport,kind").is("deleted_at", null).gte("start_at", since(27)))),
     opt(load.money()),
   ]);
-  const logs = await q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", addDays(t, -14)).limit(1000));
-  return { habits, goals, tasks, done, moods, sleep, steps, workouts, money, logs };
+  const mine = habits.find((x) => x.title === COURSE_HABIT);
+  const [logs, written] = await Promise.all([
+    q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", addDays(t, -14)).limit(1000)),
+    mine ? q(sb.from("habit_logs").select("log_date,value,note").eq("habit_id", mine.id).order("log_date", { ascending: false }).limit(1000)) : [],
+  ]);
+  return { written, habits, goals, tasks, done, moods, sleep, steps, workouts, money, logs };
 }
 
 /** Alles wat de schermen nodig hebben, uit de ruwe rijen. */
@@ -331,17 +336,20 @@ function courseState(raw) {
   raw.logs.forEach((l) => { (counts[l.habit_id] ??= {})[l.log_date] = +l.value; });
   const habit = raw.habits.find((x) => x.title === COURSE_HABIT);
   const list = areas(f, raw.habits, counts, raw.goals, t, dayKey);
-  return { f, list, total: totalOf(list), year: yearAhead(f), habit, done: (habit && counts[habit.id]?.[t] >= 1) || false, place: coursePlace(habit ? dayKey(habit.created_at) : null, t, book.chapters.length) };
+  const written = new Map((raw.written || []).map((l) => [l.log_date, l]));
+  return { f, list, written, detail: (n) => detailOf(n, list, f, raw.habits, counts, raw.goals, t, dayKey), total: totalOf(list), year: yearAhead(f), habit, done: (habit && counts[habit.id]?.[t] >= 1) || false, place: coursePlace(habit ? dayKey(habit.created_at) : null, t, book.chapters.length) };
 }
 
-async function setCourseDone(s, on) {
-  const t = today();
-  if (DEMO) { const c = demoData.life; c.logs = c.logs.filter((l) => !(l.habit_id === s.habit.id && l.log_date === t)); if (on) c.logs.push({ habit_id: s.habit.id, log_date: t, value: 1 }); return; }
-  if (!on) return q(sb.from("habit_logs").delete().eq("habit_id", s.habit.id).eq("log_date", t));
+/** Bewaart of je de opdracht deed en, met een tekst erbij, wat je schreef. De rij blijft altijd staan, zodat je tekst nooit verdwijnt. */
+async function saveCourse(s, on, text) {
+  const t = s.day; // de dag van het hoofdstuk dat je leest, ook net na middernacht
+  const row = { log_date: t, value: on ? 1 : 0 };
+  if (text !== undefined) row.note = text.trim() ? await notes.seal(s.key, t, text.trim()) : null;
+  if (DEMO) { const c = demoData.life, old = c.logs.find((l) => l.habit_id === s.habit.id && l.log_date === t); c.logs = c.logs.filter((l) => l !== old).concat({ ...old, habit_id: s.habit.id, ...row }); return; }
   // Je telefoon kan hem intussen gemaakt hebben: eerst kijken, dan pas maken.
   const found = s.habit ? [s.habit] : await q(sb.from("habits").select("id").eq("title", COURSE_HABIT).eq("active", true).is("deleted_at", null).order("created_at").limit(1));
   const id = found[0]?.id ?? (await q(sb.from("habits").insert({ title: COURSE_HABIT, target_per_period: 1 }).select("id")))[0].id;
-  await q(sb.from("habit_logs").upsert({ habit_id: id, log_date: t, value: 1 }, { onConflict: "habit_id,log_date" }));
+  await q(sb.from("habit_logs").upsert({ habit_id: id, ...row }, { onConflict: "habit_id,log_date" }));
 }
 
 const partOf = (i) => book.parts[Math.floor(i / (book.chapters.length / book.parts.length))];
@@ -354,14 +362,24 @@ function courseTop(s) {
   const ch = book.chapters[s.place.index];
   return `<div class="life">
     <a class="hero chapter" href="#/leven"><div class="kicker">${esc(chapterLabel(s.place))}</div><div class="serif t1">${esc(ch.title)}</div><p>${esc(ch.lead)}</p><span class="go">${s.done ? "✓ Gedaan vandaag" : "Lees je hoofdstuk"}</span></a>
-    <a class="card standing" href="#/leven/stand" aria-label="Zover ben je: ${showPct(s.total)}. Bekijk de uitleg.">
-      <div class="total"><span class="serif">${showPct(s.total)}</span><div><b>Zover ben je</b><div class="sub">${s.list.filter((a) => a.percent != null).length} van ${s.list.length} kanten gemeten</div></div></div>
-      <div class="six">${s.list.map((a) => `<div><div class="nm"><span>${esc(a.name)}</span><b>${showPct(a.percent)}</b></div>${meter(a.percent)}</div>`).join("")}</div>
-    </a></div>`;
+    <div class="card standing">
+      <a class="total" href="#/leven/stand"><span class="serif">${showPct(s.total)}</span><div><b>Zover ben je</b><div class="sub">${s.list.filter((a) => a.percent != null).length} van ${s.list.length} kanten gemeten</div></div></a>
+      <div class="six">${s.list.map((a) => `<a href="#/leven/stand/${a.name}"><div class="nm"><span>${esc(a.name)}</span><b>${showPct(a.percent)}</b></div>${meter(a.percent)}</a>`).join("")}</div>
+    </div></div>`;
+}
+
+/** Opschrijven wat je deed en afvinken. Lezen en schrijven kan pas als deze browser je code kent. */
+function doingHtml(s) {
+  const e = s.entry, edit = s.key && !e.locked && (!e.text || s.editing);
+  return `${s.done ? `<p>Gedaan. Morgen staat het volgende hoofdstuk klaar.</p>` : ""}
+    ${edit ? `<label for="note">Wat heb je gedaan om het te halen?</label><textarea id="note" rows="4" maxlength="4000">${esc(e.text)}</textarea>` : e.text ? `<p class="mine">${esc(e.text)}</p>` : e.locked ? `<p>${s.key ? "Wat je schreef is met een andere sleutel gemaakt en hier niet te lezen." : "Je schreef hier iets bij."}</p>` : ""}
+    ${s.key ? "" : `<details><summary>${e.locked ? "Lezen wat je schreef" : "Opschrijven wat je deed"}</summary><form id="unlock"><label for="code">Vul één keer de code van je telefoon in. Die staat in LifeOS bij Leven, Hoofdstukken, helemaal onderaan.</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="go plain">Openen</button></form></details>`}
+    <div class="acts">${s.done ? `${edit ? `<button class="go" data-save="1">Bewaar</button>` : e.text ? `<button class="go plain" id="edit">Aanpassen</button>` : ""}<button class="go plain" id="undo">Toch niet gedaan</button>`
+      : `<button class="go" data-save="1">Ik heb het gedaan</button>${edit ? `<button class="go plain" data-save="0">Bewaar, ik ben nog bezig</button>` : s.key && e.text ? `<button class="go plain" id="edit">Aanpassen</button>` : ""}`}</div>`;
 }
 
 function readerHtml(i, place, s) {
-  const ch = book.chapters[i], now = s != null;
+  const ch = book.chapters[i], now = i === place.index, day = chapterDay(i, place, today(), book.chapters.length);
   return `<article class="read">
     <header><div class="kicker">${esc(chapterLabel({ index: i, round: place.round }))}</div><h1 class="serif">${esc(ch.title)}</h1><p class="lead">${esc(ch.lead)}</p></header>
     ${ch.body.map((p) => `<p class="body">${esc(p)}</p>`).join("")}
@@ -372,45 +390,84 @@ function readerHtml(i, place, s) {
     <h2 class="serif t2">Zo leef je het</h2>
     <div class="points">${[["Dit hoort erbij", ch.duty], ["De vrijheid die het geeft", ch.freedom], ["De lol ervan", ch.fun]].map(([k, v]) => `<div><div class="kicker">${k}</div>${esc(v)}</div>`).join("")}</div>
     <section class="hero task"><div class="kicker">${now ? "Jouw opdracht vandaag" : "De opdracht"}</div><div class="serif t3">${esc(ch.action)}</div>
-      ${!now ? "" : s.done ? `<p>Gedaan. Dit telt mee, morgen staat het volgende hoofdstuk klaar.</p><button class="go plain" id="did">Toch niet gedaan</button>` : `<button class="go" id="did">Ik heb het gedaan</button>`}
+      ${now ? doingHtml(s) : `${+s.written.get(day)?.value > 0 ? `<p>✓ Gedaan op ${esc(new Date(day + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "long" }))}</p>` : ""}${s.texts.get(day) ? `<div class="kicker">Wat jij deed</div><p class="mine">${esc(s.texts.get(day))}</p>` : ""}`}
     </section></article>`;
 }
 
 function standHtml(s) {
   const weak = s.list.filter((a) => a.percent != null).sort((a, b) => a.percent - b.percent)[0];
-  return `<div class="giant"><span class="serif">${showPct(s.total)}</span><p>Zover ben je nu. Dit is het gemiddelde van wat gemeten is.</p></div>
+  return `<a class="giant" href="#/leven/stand/${TOTAL}"><span class="serif">${showPct(s.total)}</span><p>Zover ben je nu. Dit is het gemiddelde van wat gemeten is. Klik op een getal om te zien hoe het komt.</p></a>
     ${weak && weak.percent < 100 ? `<section class="hero task"><div class="kicker">Hier zit je meeste winst · ${esc(weak.name)}</div><div class="serif t3">${esc(weak.lift)}</div></section>` : ""}
-    <div class="areas">${s.list.map((a) => `<section class="card"><div class="nm big"><h2 class="serif">${esc(a.name)}</h2><span>${a.change ? `<span class="sub">${a.change > 0 ? "+" : ""}${a.change} deze week</span> ` : ""}<b class="serif">${showPct(a.percent)}</b></span></div>${meter(a.percent)}<div class="sub">${esc(a.how)}</div>${a === weak ? "" : `<div>${esc(a.lift)}</div>`}</section>`).join("")}</div>
+    <div class="areas">${s.list.map((a) => `<a class="card open" href="#/leven/stand/${a.name}"><div class="nm big"><h2 class="serif">${esc(a.name)}</h2><span>${a.change ? `<span class="sub">${a.change > 0 ? "+" : ""}${a.change} deze week</span> ` : ""}<b class="serif">${showPct(a.percent)}</b></span></div>${meter(a.percent)}<div class="sub">${esc(a.how)}</div>${a === weak ? "" : `<div>${esc(a.lift)}</div>`}</a>`).join("")}</div>
     ${s.f.due.length ? `<section class="card"><h2 class="serif">Eerst dit, dan ben je vrij</h2><div id="due"></div></section>` : ""}
-    ${s.year.length ? `<h2 class="serif t2">Zo ziet je jaar eruit in dit tempo</h2><div class="year">${s.year.map(([v, l, m]) => `<div><span class="serif">${esc(v)}</span> <b>${esc(l)}</b><div class="sub">${esc(m)}</div></div>`).join("")}</div>` : ""}`;
+    ${s.year.length ? `<h2 class="serif t2">Zo ziet je jaar eruit in dit tempo</h2><div class="year">${s.year.map(([v, l, m]) => `<a href="#/leven/stand/${encodeURIComponent(l)}"><span class="serif">${esc(v)}</span> <b>${esc(l)}</b><div class="sub">${esc(m)}</div></a>`).join("")}</div>` : ""}`;
 }
 
-function listHtml({ place }) {
+const SOURCE = { Lichaam: null, Verplichtingen: ["#/taken", "Naar je taken"], Discipline: ["#/vandaag", "Naar je gewoontes"], Vrijheid: ["#/geld", "Naar je geld"], Doelen: ["#/vandaag/doelen", "Naar je doelen"] };
+
+/** Zo komt een getal tot stand: de som, en elke meting waar hij uit komt. */
+function detailHtml(d) {
+  const go = SOURCE[d.name], dot = (o) => `<i class="${o === true ? "yes" : o === false ? "no" : ""}"></i>`;
+  const row = (b, [n, v, part, dots]) => { const el = b.link ? "a" : "div"; return `<${el} class="line" ${b.link ? `href="#/leven/stand/${n}"` : ""}><div class="nm"><span>${esc(n)}</span><span class="sub">${esc(v)}${b.link ? " ›" : ""}</span></div>${part == null ? "" : meter(Math.min(100, Math.max(0, part * 100)))}${dots ? `<div class="dots">${dots.map(dot).join("")}</div>` : ""}</${el}>`; };
+  return `<h1 class="serif t2">${esc(d.name)}</h1><div class="giant"><span class="serif">${esc(d.value)}</span></div>
+    <div class="why"><div class="kicker">Zo komt dit getal er</div><p class="body">${esc(d.sum)}</p></div>
+    <div class="areas">${d.blocks.map((b) => `<section class="card"><div class="nm big"><h2 class="serif">${esc(b.title)}</h2>${b.value == null ? "" : `<b class="serif">${esc(b.value)}</b>`}</div>${b.rows.map((r) => row(b, r)).join("") || `<div class="sub">Niets.</div>`}${b.note ? `<div class="sub">${esc(b.note)}</div>` : ""}</section>`).join("")}</div>
+    ${d.lift ? `<section class="hero task"><div class="kicker">Zo gaat het omhoog</div><div class="serif t3">${esc(d.lift)}</div>${go ? `<a class="go" href="${go[0]}">${go[1]}</a>` : ""}</section>` : ""}`;
+}
+
+function listHtml({ place, written }) {
   const per = book.chapters.length / book.parts.length;
   return `<div class="areas">${book.parts.map((p, n) => `<section><h2 class="serif t2">${esc(p)}</h2><div class="card toc">${book.chapters.slice(n * per, (n + 1) * per).map((ch, k) => {
-    const i = n * per + k, open = i <= place.index || place.round > 1, left = i - place.index;
-    return `<button data-ch="${i}" ${open ? "" : "disabled"} ${left === 0 ? 'aria-current="true"' : ""}><span class="serif">${i + 1}</span><span class="grow">${esc(ch.title)}</span>${left === 0 ? "<small>Vandaag</small>" : open ? "" : `<small>${left === 1 ? "Morgen" : `Over ${left} dagen`}</small>`}</button>`;
+    const i = n * per + k, open = i <= place.index || place.round > 1, left = i - place.index, did = +written.get(chapterDay(i, place, today(), book.chapters.length))?.value > 0;
+    return `<button data-ch="${i}" ${open ? "" : "disabled"} ${left === 0 ? 'aria-current="true"' : ""}><span class="serif">${i + 1}</span><span class="grow">${esc(ch.title)}</span>${did ? `<b class="ok" aria-label="gedaan">✓</b>` : ""}${left === 0 ? "<small>Vandaag</small>" : open ? "" : `<small>${left === 1 ? "Morgen" : `Over ${left} dagen`}</small>`}</button>`;
   }).join("")}</div></section>`).join("")}</div>`;
 }
 
+/** Je tekst en je sleutel erbij. Leesbare tekst staat alleen in het geheugen, nooit in de opslag van je browser. */
+async function withNotes(s) {
+  s.day = today(); s.key = (DEMO ? demoKey : await notes.loadKey()) || null; s.texts = new Map();
+  if (s.key) await Promise.all([...s.written.values()].filter((l) => l.note).map(async (l) => s.texts.set(l.log_date, await notes.open(s.key, l.log_date, l.note))));
+  const text = s.texts.get(s.day) || "";
+  s.entry = { text, locked: !!s.written.get(s.day)?.note && !text };
+  return s;
+}
+let demoKey = null;
+
 async function viewLife(sub, quiet = false) {
+  const typed = () => { const n = document.getElementById("note"), c = document.getElementById("code"); return (n && n.value !== n.defaultValue) || c?.value; };
+  if (quiet && typed()) return; // niet onder je handen vandaan verversen
   courseTab = ["stand", "hoofdstukken"].includes(sub) ? sub : "vandaag"; if (!quiet) pastChapter = null;
-  await withData("course", loadCourse, (raw) => {
+  const at = route(), name = decodeURIComponent(at.split("/")[2] || ""); let turn = 0;
+  await withData("course", loadCourse, async (raw) => {
     if (!book) return;
-    const s = courseState(raw);
+    const mine = ++turn, s = await withNotes(courseState(raw));
+    if (mine !== turn || route() !== at || typed()) return;
+    const again = () => { sessionStorage.clear(); viewLife(courseTab); };
     const draw = () => {
+      const detail = courseTab === "stand" && name ? s.detail(name) : null;
       const tabsHtml = `<div class="seg page-seg" role="group">${[["vandaag", "Vandaag"], ["stand", "Mijn stand"], ["hoofdstukken", "Hoofdstukken"]].map(([k, n]) => `<button data-tab="${k}" aria-pressed="${k === courseTab}">${n}</button>`).join("")}</div>`;
-      app.replaceChildren(h(`<div class="wide-page">${pastChapter == null ? tabsHtml : `<button class="link" id="back">‹ Hoofdstukken</button>`}
-        ${pastChapter != null ? readerHtml(pastChapter, s.place, null) : courseTab === "stand" ? standHtml(s) : courseTab === "hoofdstukken" ? listHtml(s) : readerHtml(s.place.index, s.place, s)}</div>`));
+      app.replaceChildren(h(`<div class="wide-page">${detail ? `<a class="link" href="#/leven/stand">‹ Mijn stand</a>` : pastChapter == null ? tabsHtml : `<button class="link" id="back">‹ Hoofdstukken</button>`}
+        ${detail ? detailHtml(detail) : pastChapter != null ? readerHtml(pastChapter, s.place, s) : courseTab === "stand" ? standHtml(s) : courseTab === "hoofdstukken" ? listHtml(s) : readerHtml(s.place.index, s.place, s)}</div>`));
       app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { location.hash = "#/leven" + (b.dataset.tab === "vandaag" ? "" : "/" + b.dataset.tab); }));
       app.querySelectorAll("[data-ch]").forEach((b) => b.addEventListener("click", () => { if (+b.dataset.ch === s.place.index) location.hash = "#/leven"; else { pastChapter = +b.dataset.ch; draw(); scrollTo(0, 0); } }));
       document.getElementById("back")?.addEventListener("click", () => { pastChapter = null; draw(); });
       const due = document.getElementById("due"); if (due) taskList(due, s.f.due.slice(0, 5));
-      document.getElementById("did")?.addEventListener("click", async (ev) => {
-        ev.target.disabled = true;
-        try { await setCourseDone(s, !s.done); sessionStorage.clear(); viewLife(courseTab); }
-        catch (e) { console.error(e); ev.target.disabled = false; toast("Opslaan lukte niet"); }
+      document.getElementById("edit")?.addEventListener("click", () => { s.editing = true; draw(); document.getElementById("note").focus(); });
+      document.getElementById("unlock")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const raw16 = await notes.readCode(document.getElementById("code").value);
+        if (!raw16) return toast("Deze code klopt niet. Kijk hem nog eens na.");
+        const key = await notes.importKey(raw16);
+        try { if (DEMO) demoKey = key; else await notes.saveKey(key); document.getElementById("code").value = ""; again(); } catch (e) { console.error(e); toast("Bewaren lukte niet in deze browser"); }
       });
+      const save = async (on, withText) => {
+        const n = document.getElementById("note"), text = n && withText && n.value.trim() !== s.entry.text ? n.value : undefined;
+        const buttons = app.querySelectorAll(".acts button"); buttons.forEach((b) => { b.disabled = true; });
+        try { await saveCourse(s, on, text); n?.remove(); again(); } // mislukt het, dan blijft je tekst staan
+        catch (e) { console.error(e); buttons.forEach((b) => { b.disabled = false; }); toast("Opslaan lukte niet"); }
+      };
+      app.querySelectorAll("[data-save]").forEach((b) => b.addEventListener("click", () => save(b.dataset.save === "1", true)));
+      document.getElementById("undo")?.addEventListener("click", () => save(false, true));
     };
     if (pastChapter == null) draw(); // niet onder je vandaan verversen terwijl je een ouder hoofdstuk leest
   });
@@ -509,7 +566,7 @@ function viewMore() {
       ${DEMO ? "" : `<button class="link" id="out">Uitloggen</button>`}
     </div>
   `));
-  document.getElementById("out")?.addEventListener("click", async () => { await sb.auth.signOut(); sessionStorage.clear(); location.hash = ""; location.reload(); });
+  document.getElementById("out")?.addEventListener("click", async () => { await sb.auth.signOut(); await notes.dropKey(); sessionStorage.clear(); location.hash = ""; location.reload(); });
 }
 
 async function viewEnergy() {

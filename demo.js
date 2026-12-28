@@ -43,7 +43,7 @@ export const demoData = {
   course: (() => {
     const back = (n) => Array.from({ length: n }, (_, i) => -i);
     return {
-      done: back(28).filter((i) => i % 2).map((i) => ({ priority: "normal", completed_at: d(i) })),
+      done: back(28).filter((i) => i % 2).map((i) => ({ title: ["Rekening betaald", "Garage gebeld", "Was opgevouwen", "Offerte verstuurd"][(i * i) % 4], priority: "normal", completed_at: d(i) })),
       moods: back(14).map((i) => ({ mood_date: day(i), mood: i > -7 ? 4 : 3, energy: 3, stress: 2, satisfaction: 4 })),
       sleep: back(14).map((i) => ({ end_at: d(i, 7), duration_min: 390 + ((i * i) % 5) * 15 })),
       steps: back(14).map((i) => ({ start_at: d(i, 0, 30), value: 6200 + ((i * i) % 7) * 600 })),
