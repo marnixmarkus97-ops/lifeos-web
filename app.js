@@ -2,7 +2,7 @@
 // Het dagboek blijft op je telefoon: dat is versleuteld en wordt hier nooit geladen.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
-import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, facts, totalOf, yearAhead } from "./course.js";
+import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isWeekly, KEPT, facts, totalOf, yearAhead } from "./course.js";
 import * as notes from "./notes.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear } from "./home.js";
@@ -86,7 +86,7 @@ const load = {
     if (DEMO) return demoData.life;
     const since = addDays(today(), -90), week = new Date(addDays(today(), -7) + "T00:00:00").toISOString();
     const [habits, logs, goals, sleep, steps] = await Promise.all([
-      q(sb.from("habits").select("id,title,goal_id,target_per_period").eq("active", true).is("deleted_at", null).order("created_at")),
+      q(sb.from("habits").select("id,title,goal_id,target_per_period,rrule").eq("active", true).is("deleted_at", null).order("created_at")),
       q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", since).order("log_date", { ascending: false }).limit(1000)),
       q(sb.from("goals").select("id,title,starts_on,ends_on,target_value,unit,current_value").eq("status", "active").is("deleted_at", null).order("created_at")),
       q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", week)).catch(() => []),
@@ -179,9 +179,10 @@ async function viewToday() {
     const top = tasks.filter((x) => !x.parent_task_id), due = dueToday(top, t).filter((x) => taskKind(x) !== 2).sort(homeOrder);
     const todays = events.filter((e) => onDay(e, t));
     const next = todays.find((e) => !e.all_day && new Date(e.ends_at) > new Date());
-    const n = counts(life), habits = life.habits.filter((x) => x.title !== COURSE_HABIT), water = habits.find(isWater);
-    const count = (x) => n.get(x.id + t) || 0, ok = (x) => count(x) >= x.target_per_period;
-    const doneN = d.done + habits.filter(ok).length, total = d.done + due.length + habits.length;
+    const n = counts(life), habits = life.habits.filter((x) => x.title !== COURSE_HABIT && x.title !== KEPT), daily = habits.filter((x) => !isWeekly(x)), water = habits.find(isWater);
+    const count = (x) => n.get(x.id + t) || 0;
+    const hits = (x) => life.logs.filter((l) => l.habit_id === x.id && l.log_date <= t && l.log_date > addDays(t, isWeekly(x) ? -7 : -1) && +l.value >= x.target_per_period).map((l) => l.log_date), ok = (x) => hits(x).length > 0;
+    const doneN = d.done + daily.filter(ok).length, total = d.done + due.length + daily.length;
     const minutes = life.sleep.filter((x) => x.duration_min >= 60 && dayKey(x.end_at) === t).reduce((a, x) => a + x.duration_min, 0);
     const steps = life.steps.find((x) => dayKey(x.start_at) === t);
     const buy = shopping?.list ? shopping.items.filter((x) => !x.checked).length : null;
@@ -210,13 +211,13 @@ async function viewToday() {
     `));
     taskList(document.getElementById("due"), due.slice(0, 3), "Vandaag");
     // Tikken telt meteen; één schrijfactie tegelijk, zodat snel tikken nooit een oude stand bewaart.
-    const set = (x, value) => {
+    const set = (x, value, k = t) => {
       if (today() !== t) return render();
-      life.logs = life.logs.filter((l) => !(l.habit_id === x.id && l.log_date === t)); life.logs.push({ habit_id: x.id, log_date: t, value });
+      life.logs = life.logs.filter((l) => !(l.habit_id === x.id && l.log_date === k)); if (value > 0) life.logs.push({ habit_id: x.id, log_date: k, value });
       cache.set("today", d); cache.drop("course"); dirty++; rerun(d);
-      writes = writes.then(() => saveCount(x.id, t, value)).then(() => { dirty--; }, (err) => { console.error(err); dirty--; toast("Opslaan lukte niet"); cache.drop("today"); if (route() === "vandaag") setTimeout(viewToday); });
+      writes = writes.then(() => saveCount(x.id, k, value)).then(() => { dirty--; }, (err) => { console.error(err); dirty--; toast("Opslaan lukte niet"); cache.drop("today"); if (route() === "vandaag") setTimeout(viewToday); });
     };
-    app.querySelectorAll("[data-habit]").forEach((b) => b.addEventListener("click", () => { const x = habits.find((y) => y.id === b.dataset.habit); set(x, ok(x) ? 0 : x.target_per_period); }));
+    app.querySelectorAll("[data-habit]").forEach((b) => b.addEventListener("click", () => { const x = habits.find((y) => y.id === b.dataset.habit); const on = hits(x); if (on.length) on.forEach((k) => set(x, 0, k)); else set(x, x.target_per_period); }));
     app.querySelector("[data-water]").addEventListener("click", async (ev) => {
       if (water) return set(water, Math.min(20, count(water) + 1));
       ev.currentTarget.disabled = true;
@@ -245,7 +246,7 @@ async function viewGoals() {
         const steps = life.habits.filter((x) => x.goal_id === g.id);
         return `<section><div class="card"><div class="head"><h2>${esc(g.title)}</h2><span class="sub">${left < 0 ? "voorbij" : left === 0 ? "vandaag" : `nog ${left} ${left === 1 ? "dag" : "dagen"}`}</span></div>
           ${part != null ? `<div><b style="font-size:1.7rem">${Math.floor(part * 100)}%</b> <span class="sub">${num(+g.current_value, 0)} van ${num(+g.target_value, 0)} ${esc(g.unit || "")}</span></div><div class="meter"><i style="width:${part * 100}%"></i></div>` : ""}
-          ${steps.length ? `<div>${steps.map((x) => { const s = streakOf(byHabit.get(x.id) || new Map(), x.target_per_period, t); return `<div class="row"><div class="grow title">${esc(x.title)}</div><div class="when">${s ? `${s} ${s === 1 ? "dag" : "dagen"} op rij` : "nog niet begonnen"}</div></div>`; }).join("")}</div>` : ""}
+          ${steps.length ? `<div>${steps.map((x) => { const s = isWeekly(x) ? inARow(x, { [x.id]: Object.fromEntries(byHabit.get(x.id) || []) }, t) : streakOf(byHabit.get(x.id) || new Map(), x.target_per_period, t), [one, more] = isWeekly(x) ? ["week", "weken"] : ["dag", "dagen"]; return `<div class="row"><div class="grow title">${esc(x.title)}</div><div class="when">${s ? `${s} ${s === 1 ? one : more} op rij` : "nog niet begonnen"}</div></div>`; }).join("")}</div>` : ""}
         </div></section>`; }).join("") || `<div class="card"><div class="empty-note">Nog geen doelen voor ${yearNow()}. Voeg ze toe op je telefoon.</div></div>`}</div>`));
   });
 }
@@ -312,19 +313,19 @@ async function loadCourse() {
   if (DEMO) return { ...demoData.life, ...demoData.course, tasks: demoData.tasks, money: demoData.money, written: demoData.life.logs.filter((l) => l.habit_id === "c") };
   const since = (n) => new Date(addDays(t, -n) + "T00:00:00").toISOString();
   const [habits, goals, tasks, done, moods, sleep, steps, workouts, money] = await Promise.all([
-    q(sb.from("habits").select("id,title,target_per_period,created_at").eq("active", true).is("deleted_at", null).order("created_at")),
-    q(sb.from("goals").select("title,target_value,current_value,unit").eq("status", "active").is("deleted_at", null)),
+    q(sb.from("habits").select("id,title,goal_id,target_per_period,rrule,created_at").eq("active", true).is("deleted_at", null).order("created_at")),
+    q(sb.from("goals").select("id,title,starts_on,ends_on,measure,target_value,current_value,unit").eq("status", "active").is("deleted_at", null)),
     load.tasks(),
     opt(q(sb.from("tasks").select("title,parent_task_id,priority,rrule,completed_at").is("deleted_at", null).eq("status", "done").gte("completed_at", since(28)).limit(1000))),
     opt(q(sb.from("journal_moods").select("mood_date,mood,energy,stress,satisfaction").gte("mood_date", addDays(t, -14)))),
     opt(q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", since(14)))),
     opt(q(sb.from("health_metrics").select("start_at,value").eq("metric", "steps").eq("aggregation", "day_total").gte("start_at", since(14)).order("start_at"))),
-    opt(q(sb.from("workouts").select("start_at,duration_min,sport,kind").is("deleted_at", null).gte("start_at", since(27)))),
+    opt(q(sb.from("workouts").select("start_at,duration_min,distance_m,sport,kind").is("deleted_at", null).gte("start_at", since(62)))),
     opt(load.money()),
   ]);
   const mine = habits.find((x) => x.title === COURSE_HABIT);
   const [logs, written] = await Promise.all([
-    q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", addDays(t, -14)).limit(1000)),
+    q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", addDays(t, -91)).order("log_date", { ascending: false }).limit(1000)),
     mine ? q(sb.from("habit_logs").select("log_date,value,note").eq("habit_id", mine.id).order("log_date", { ascending: false }).limit(1000)) : [],
   ]);
   return { written, habits, goals, tasks, done, moods, sleep, steps, workouts, money, logs };
@@ -412,7 +413,7 @@ function detailHtml(d) {
   const row = (b, [n, v, part, dots]) => { const el = b.link ? "a" : "div"; return `<${el} class="line" ${b.link ? `href="#/leven/stand/${n}"` : ""}><div class="nm"><span>${esc(n)}</span><span class="sub">${esc(v)}${b.link ? " ›" : ""}</span></div>${part == null ? "" : meter(Math.min(100, Math.max(0, part * 100)))}${dots ? `<div class="dots">${dots.map(dot).join("")}</div>` : ""}</${el}>`; };
   return `<h1 class="serif t2">${esc(d.name)}</h1><div class="giant"><span class="serif">${esc(d.value)}</span></div>
     <div class="why"><div class="kicker">Zo komt dit getal er</div><p class="body">${esc(d.sum)}</p></div>
-    <div class="areas">${d.blocks.map((b) => `<section class="card"><div class="nm big"><h2 class="serif">${esc(b.title)}</h2>${b.value == null ? "" : `<b class="serif">${esc(b.value)}</b>`}</div>${b.rows.map((r) => row(b, r)).join("") || `<div class="sub">Niets.</div>`}${b.note ? `<div class="sub">${esc(b.note)}</div>` : ""}</section>`).join("")}</div>
+    <div class="areas">${d.blocks.map((b) => `<section class="card"><div class="nm big"><h2 class="serif">${esc(b.title)}</h2>${b.value == null ? "" : `<b class="serif">${esc(b.value)}</b>`}</div>${b.rows.map((r) => row(b, r)).join("") || (b.quiet ? "" : `<div class="sub">Niets.</div>`)}${b.note ? `<div class="sub">${esc(b.note)}</div>` : ""}</section>`).join("")}</div>
     ${d.lift ? `<section class="hero task"><div class="kicker">Zo gaat het omhoog</div><div class="serif t3">${esc(d.lift)}</div>${go ? `<a class="go" href="${go[0]}">${go[1]}</a>` : ""}</section>` : ""}`;
 }
 

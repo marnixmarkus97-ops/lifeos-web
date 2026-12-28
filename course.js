@@ -42,12 +42,14 @@ const isMust = (t) => taskKind(t) === 0, isRoutine = (t) => taskKind(t) === 2;
 
 /** Van losse rijen naar feiten. dayKey rekent in Nederlandse tijd. */
 export function facts(raw, today, dayKey) {
-  const f = { happiness: {}, sleep: {}, steps: {}, trained: null, workouts28: 0, tasksDone7: 0, tasksDone28: 0, tasksOpen: 0, nextTask: null, doneTasks: [], due: [], accounts: [], months: [], balance: null, monthlySpent: null, monthlyLeft: null };
+  const f = { happiness: {}, sleep: {}, steps: {}, trained: null, sessions: [], workouts28: 0, tasksDone7: 0, tasksDone28: 0, tasksOpen: 0, nextTask: null, doneTasks: [], due: [], accounts: [], months: [], balance: null, monthlySpent: null, monthlyLeft: null };
   (raw.moods || []).forEach((m) => { const h = happiness(m); if (h != null) f.happiness[m.mood_date] = h; });
   (raw.sleep || []).filter((s) => (s.duration_min || 0) >= 60).forEach((s) => { const d = dayKey(s.end_at); f.sleep[d] = (f.sleep[d] || 0) + s.duration_min; });
   (raw.steps || []).forEach((s) => { f.steps[dayKey(s.start_at)] = Math.trunc(+s.value); });
   if (raw.workouts) {
-    const real = raw.workouts.filter((w) => w.kind !== "everyday" && w.sport !== "walking");
+    const all = raw.workouts.filter((w) => w.kind !== "everyday" && w.sport !== "walking").map((w) => ({ ...w, day: dayKey(w.start_at) }));
+    f.sessions = all.map((w) => ({ day: w.day, sport: w.sport, minutes: w.duration_min || 0, m: +w.distance_m || 0 }));
+    const real = all.filter((w) => w.day > addDays(today, -28));
     f.trained = {}; f.workouts28 = real.length;
     real.forEach((w) => { const d = dayKey(w.start_at); f.trained[d] = (f.trained[d] || 0) + (w.duration_min || 0); });
   }
@@ -83,16 +85,109 @@ function bodyParts(f, end, today) {
 }
 const score = (parts) => { const m = mean(parts.filter((p) => p != null)); return m == null ? null : pct(m); };
 
-function discipline(habits, counts, end, today, dayKey) {
-  let done = 0, all = 0;
-  habits.forEach((h) => week(end).forEach((d) => {
-    if (h.created_at && dayKey(h.created_at) > d) return;
-    const ok = (counts[h.id]?.[d] || 0) >= h.target_per_period;
-    if (ok) done++;
-    if (ok || d !== today) all++;
-  }));
-  return [done, all];
+/** Telt alleen op dagen waarop je antwoord gaf: 1 is nagekomen, 0 niet. */
+export const KEPT = "Afspraken nagekomen";
+export const isWeekly = (h) => /FREQ=WEEKLY/.test(h.rrule || "");
+const hitOn = (h, counts, d) => (counts[h.id]?.[d] || 0) >= h.target_per_period;
+/** Gedaan voor nu: vandaag, of bij iets wekelijks ergens in de laatste zeven dagen. */
+export const isDone = (h, counts, today) => (isWeekly(h) ? week(today).some((d) => hitOn(h, counts, d)) : hitOn(h, counts, today));
+
+/** Zeven dagen of vier weken, oud naar nieuw; null telt niet mee. Zelfde regels als Promises.kt. */
+function promiseDots(h, counts, end, today, dayKey) {
+  const days = week(end).reverse(), since = h.created_at ? dayKey(h.created_at) : null;
+  if (h.title === KEPT) return days.map((d) => (counts[h.id]?.[d] == null ? null : hitOn(h, counts, d)));
+  if (isWeekly(h)) return [3, 2, 1, 0].map((w) => { const last = addDays(end, -7 * w); return week(last).some((d) => hitOn(h, counts, d)) ? true : (since ?? today) > addDays(last, -7) ? null : false; });
+  return days.map((d) => (since && since > d ? null : hitOn(h, counts, d) ? true : d === today ? null : false));
 }
+function promiseRate(h, counts, end, today, dayKey) {
+  const l = promiseDots(h, counts, end, today, dayKey).filter((x) => x != null);
+  return l.length ? l.filter(Boolean).length / l.length : null;
+}
+/** Alles wat je jezelf beloofde telt even zwaar, of het nu elke dag is of elke week. */
+const discipline = (habits, counts, end, today, dayKey) => mean(habits.map((h) => promiseRate(h, counts, end, today, dayKey)).filter((x) => x != null));
+
+/** Dagen of weken op rij. */
+export function inARow(h, counts, today) {
+  const step = isWeekly(h) ? 7 : 1, ok = (d) => (isWeekly(h) ? week(d).some((x) => hitOn(h, counts, x)) : hitOn(h, counts, d));
+  let end = ok(today) ? today : addDays(today, -step), n = 0;
+  while (ok(end)) { n++; end = addDays(end, -step); }
+  return n;
+}
+const dotText = (dots) => (dots.every((x) => x == null) ? "begint nu" : `${dots.filter((x) => x === true).length} van ${dots.filter((x) => x != null).length}`);
+
+function disciplineBlocks(habits, counts, today, dayKey) {
+  const rows = (l) => l.map((h) => { const dots = promiseDots(h, counts, today, today, dayKey); return [h.title, dotText(dots), null, dots]; });
+  const kept = habits.filter((h) => h.title === KEPT), rest = habits.filter((h) => h.title !== KEPT), weekly = rest.filter(isWeekly), daily = rest.filter((h) => !isWeekly(h));
+  return [
+    daily.length && { title: "Elke dag", rows: rows(daily), note: "De laatste zeven dagen. Vandaag telt pas mee als het gelukt is." },
+    weekly.length && { title: "Elke week", rows: rows(weekly), note: "De laatste vier weken. Eén keer in zeven dagen is genoeg." },
+    kept.length && { title: "Afspraken", rows: rows(kept), note: "Alleen dagen waarop je antwoord gaf tellen mee." },
+    rest.length && { title: "Op de lange termijn", rows: [...daily, ...weekly].map((h) => {
+      const n = inARow(h, counts, today), to = (isWeekly(h) ? [4, 12] : [7, 30, 90]).find((x) => x > n), unit = isWeekly(h) ? "weken" : "dagen";
+      return [h.title, to ? `${n} van ${to} ${unit} op rij` : `${n} ${unit} op rij`, Math.min(1, n / (to ?? n))];
+    }), note: "Eerst een week volhouden, dan een maand, dan drie maanden. Dit telt niet mee in je percentage; een keer missen is geen ramp." },
+  ].filter(Boolean);
+}
+
+// ---------- doelen: zelfde regels als GoalScore.kt en TriathlonPlan.kt ----------
+const SPORTS = { swimming: ["Zwemmen", 35], cycling: ["Fietsen", 400], running: ["Hardlopen", 150] };
+const monday = (d) => addDays(d, -((new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7));
+const km = (m) => nl(m / 1000, m % 1000 ? 1 : 0);
+/** Afstand in meters uit een naam als "Haagse Beemden Loop, 10 km". */
+export function distanceIn(title) {
+  const m = /(\d+(?:[.,]\d+)?)\s*(?:km|kilometer)\b/i.exec(title);
+  return m ? +m[1].replace(",", ".") * 1000 : /halve marathon/i.test(title) ? 21100 : /marathon/i.test(title) ? 42200 : null;
+}
+
+export function goalScore(g, f, habits, counts, today, dayKey) {
+  const steps = habits.filter((h) => h.goal_id && h.goal_id === g.id), name = `‘${g.title.trim()}’`;
+  const stepRows = steps.map((h) => { const dots = promiseDots(h, counts, today, today, dayKey); return [h.title, dotText(dots), null, dots]; });
+  const open = steps.find((h) => !isDone(h, counts, today)), todo = open ? `Doe vandaag: ${open.title.toLowerCase()}.` : null;
+  const recent = (sport) => f.sessions.filter((s) => s.sport === sport && s.day >= addDays(today, -56));
+  const row = (sport, need, label = SPORTS[sport][0]) => {
+    const far = Math.max(0, ...recent(sport).map((s) => s.m)), guess = Math.max(0, ...recent(sport).map((s) => s.m || s.minutes * SPORTS[sport][1]));
+    const part = Math.min(1, Math.max(far / need, 0.5 * Math.min(1, guess / need)));
+    return [label, far <= 0 && part > 0 ? "afstand onbekend, telt half" : `${km(far)} van ${km(need)} km`, part];
+  };
+  if (+g.target_value > 0) {
+    const part = Math.min(1, Math.max(0, g.current_value / g.target_value));
+    return { g, part, rows: stepRows, how: `Je bent op ${`${amount(g.current_value)} van ${amount(g.target_value)} ${g.unit || ""}`.trim()}.`, next: part >= 1 ? `${name} is gehaald.` : todo ?? `Zet vandaag één stap voor ${name}.` };
+  }
+  if ((g.measure || "").startsWith("triathlon")) {
+    const rows = [row("swimming", 1900), row("cycling", 80000), row("running", 18000)], m = monday(today);
+    const base = f.sessions.filter((s) => s.day >= addDays(m, -28) && s.day < m).reduce((a, s) => a + s.minutes, 0) / 4;
+    const ready = Math.trunc((0.2 * rows[0][2] + 0.25 * rows[1][2] + 0.25 * rows[2][2] + 0.3 * Math.min(1, base / 433.5)) * 100);
+    const total = Math.max(1, daysBetween(g.starts_on, addDays(g.ends_on, -14))), plan = Math.trunc(Math.min(1, Math.max(0, daysBetween(g.starts_on, today) / total)) * 100);
+    const weak = [...rows].sort((a, b) => a[2] - b[2])[0];
+    return { g, part: ready / 100, how: `Zo klaar ben je voor de start, uit je verste trainingen van acht weken en hoeveel je per week traint. Volgens het schema zou je nu op ${plan}% zitten.`,
+      rows: [...rows, ["Per week", `${Math.trunc(base)} min`, Math.min(1, base / 433.5)], ...stepRows], next: `Plan deze week een training ${weak[0].toLowerCase()}. Daar win je het meest voor ${name}.` };
+  }
+  if (g.measure === "event") {
+    const sport = /fiets|toertocht|wieler/i.test(g.title) ? "cycling" : /zwem/i.test(g.title) ? "swimming" : "running", verb = { running: "loop", cycling: "rit", swimming: "zwemtraining" }[sport];
+    const need = distanceIn(g.title), n = f.sessions.filter((s) => s.sport === sport && s.day > addDays(today, -28) && s.day <= today).length, often = Math.min(1, n / 8);
+    const far = need ? row(sport, need, `Verste ${verb}`) : null, dist = far ? far[2] : 1;
+    return { g, part: far ? 0.6 * dist + 0.4 * often : often, how: far ? `Je verste ${verb} van acht weken telt voor 60%, twee keer per week trainen voor 40%.` : "Twee keer per week trainen is 100%.",
+      rows: [...(far ? [far] : []), ["Laatste vier weken", `${n} van 8 keer`, often], ...stepRows],
+      next: often < dist ? `Plan deze week twee keer ${SPORTS[sport][0].toLowerCase()}, ook als het kort is.` : dist < 1 ? `Maak je langste ${verb} deze week een klein stukje langer.` : `Je kunt de afstand aan. Houd dit vast tot ${name}.` };
+  }
+  if (steps.length) return { g, part: mean(steps.map((h) => promiseRate(h, counts, today, today, dayKey)).filter((x) => x != null)), rows: stepRows, how: "Hoe goed je je stappen volhoudt.", next: todo ?? `Je stappen voor ${name} zijn gedaan. Morgen weer.` };
+  return { g, part: null, rows: [], how: "Dit doel heeft nog geen vaste stap. Kies op je telefoon iets kleins dat je er elke dag of elke week voor doet. Dan zie je hier of je het volhoudt.", next: `Kies één kleine stap voor ${name}, dan telt het mee.` };
+}
+
+function goalArea(scores, today) {
+  const known = scores.filter((s) => s.part != null), none = scores.length - known.length, m = mean(known.map((s) => s.part));
+  const first = scores.find((s) => s.part == null) ?? known.filter((s) => s.part < 1 && s.g.ends_on >= today).sort((a, b) => (a.g.ends_on < b.g.ends_on ? -1 : 1))[0];
+  return {
+    name: "Doelen", percent: m == null ? null : pct(m), change: null,
+    how: !scores.length ? "Je hebt nog geen doel gekozen." : !known.length ? (none === 1 ? "Je doel heeft nog geen vaste stap." : `Je ${none} doelen hebben nog geen vaste stap.`)
+      : `Zo ver ben je gemiddeld met ${known.length === 1 ? "je doel" : `je ${known.length} doelen`}.${none ? ` Nog ${none} zonder vaste stap.` : ""}`,
+    lift: first?.next ?? (scores.length ? "Alles gehaald. Tijd voor iets groters." : "Kies één doel voor dit jaar en één kleine stap die je er elke week voor doet."),
+  };
+}
+const goalBlocks = (scores, today) => [...scores].sort((a, b) => (a.g.ends_on < b.g.ends_on ? -1 : 1)).map((s) => {
+  const left = daysBetween(today, s.g.ends_on), time = left < 0 ? "" : left === 0 ? " Vandaag is de dag." : left === 1 ? " Nog 1 dag." : left < 60 ? ` Nog ${left} dagen.` : ` Nog ${Math.floor(left / 7)} weken.`;
+  return { title: s.g.title, value: s.part == null ? "–" : pct(s.part) + "%", rows: s.rows, quiet: true, note: s.how + time };
+});
 
 /** Je leven in zes standen. Onbekend is null en telt niet mee; het is nooit nul. */
 export function areas(f, habits, counts, goals, today, dayKey) {
@@ -129,12 +224,12 @@ export function areas(f, habits, counts, goals, today, dayKey) {
     lift: f.nextTask ? `Doe ‘${f.nextTask}’ en je staat op ${pct((f.tasksDone7 + 1) / total)}%.` : total ? "Alles is af. De rest van je dag is van jou." : "Zet één ding op je lijst dat je al te lang uitstelt.",
   };
 
-  const [d, all] = discipline(habits, counts, today, today, dayKey), [pd, pall] = discipline(habits, counts, before, today, dayKey);
-  const left = habits.find((x) => (counts[x.id]?.[today] || 0) < x.target_per_period);
+  const now = discipline(habits, counts, today, today, dayKey), was = discipline(habits, counts, before, today, dayKey);
+  const left = habits.find((x) => x.title !== KEPT && !isDone(x, counts, today)), counted = habits.filter((x) => promiseRate(x, counts, today, today, dayKey) != null).length;
   const steady = {
-    name: "Discipline", percent: all ? pct(d / all) : null, change: all && pall ? pct(d / all) - pct(pd / pall) : null,
-    how: all ? `${d} van ${all} keer deed je wat je jezelf beloofde: je gewoontes en je opdracht.` : "Nog niet gemeten. Dit begint met je eerste opdracht.",
-    lift: !all ? "Doe de opdracht van vandaag." : left ? `Nog te doen vandaag: ${left.title.toLowerCase()}.` : "Vandaag heb je alles gedaan wat je beloofde.",
+    name: "Discipline", percent: now == null ? null : pct(now), change: now != null && was != null ? pct(now) - pct(was) : null,
+    how: now == null ? "Nog niet gemeten. Dit begint met je eerste opdracht." : counted === 1 ? "Zo vaak deed je wat je jezelf beloofde." : `Zo vaak deed je de ${counted} dingen die je jezelf beloofde.`,
+    lift: left ? `Nog te doen ${isWeekly(left) ? "deze week" : "vandaag"}: ${left.title.toLowerCase()}.` : now == null ? "Doe de opdracht van vandaag." : "Vandaag heb je alles gedaan wat je beloofde.",
   };
 
   const months = f.balance != null && f.monthlySpent > 0 ? Math.max(0, f.balance / f.monthlySpent) : null;
@@ -144,14 +239,7 @@ export function areas(f, habits, counts, goals, today, dayKey) {
     lift: months == null ? "Koppel je bank bij Rekeningen op je telefoon." : months < BUFFER_MONTHS ? "Zet op de dag na je salaris meteen een vast bedrag opzij." : "Je buffer staat. Alles wat je nu spaart is echte keuzeruimte.",
   };
 
-  const measured = goals.filter((g) => +g.target_value > 0).map((g) => [g, Math.min(1, Math.max(0, g.current_value / g.target_value))]);
-  const low = measured.filter(([, p]) => p < 1).sort((x, y) => x[1] - y[1])[0]?.[0];
-  const aims = {
-    name: "Doelen", percent: measured.length ? pct(mean(measured.map(([, p]) => p))) : null, change: null,
-    how: measured.length ? `Gemiddeld over ${measured.length} ${measured.length === 1 ? "doel" : "doelen"} met een getal.` : "Nog geen doel met een getal erbij.",
-    lift: low ? `Zet vandaag één stap voor ${low.title[0].toLowerCase() + low.title.slice(1)}.` : measured.length ? "Alles gehaald. Tijd voor iets groters." : "Kies één doel voor dit jaar, met een getal en een datum.",
-  };
-  return [happy, body, duties, steady, freedom, aims];
+  return [happy, body, duties, steady, freedom, goalArea(goals.map((g) => goalScore(g, f, habits, counts, today, dayKey)), today)];
 }
 
 export const totalOf = (list) => { const m = mean(list.map((a) => a.percent).filter((p) => p != null)); return m == null ? null : Math.round(m); };
@@ -219,11 +307,8 @@ export function detailOf(name, list, f, habits, counts, goals, today, dayKey) {
       { title: "Afgerond in zeven dagen", value: done.length, rows: done.map(([t, d]) => [t, label(d, today)]), note: "Routines en onderdelen van een taak tellen niet mee. Taken voor later ook niet." });
   }
   if (name === "Discipline") {
-    const [d, all] = discipline(habits, counts, today, today, dayKey);
-    return detail(`${d} van de ${all} keer gelukt. Dat is ${per}.`, { title: "Per gewoonte, laatste zeven dagen", rows: habits.map((x) => {
-      const dots = [...days].reverse().map((k) => (x.created_at && dayKey(x.created_at) > k ? null : (counts[x.id]?.[k] || 0) >= x.target_per_period ? true : k === today ? null : false));
-      return [x.title, `${dots.filter((o) => o === true).length} van ${dots.filter((o) => o != null).length}`, null, dots];
-    }), note: "Een gewoonte telt vanaf de dag dat je begon. Vandaag telt pas mee als het gelukt is." });
+    const n = habits.filter((x) => promiseRate(x, counts, today, today, dayKey) != null).length;
+    return detail(n === 1 ? `Eén ding telt mee, dus dat is ook je stand: ${per}.` : `Van elk ding tellen we hoe vaak het lukte. Het gemiddelde van die ${n} is ${per}.`, ...disciplineBlocks(habits, counts, today, dayKey));
   }
   if (name === "Vrijheid") {
     const m = f.balance != null && f.monthlySpent > 0 ? Math.max(0, f.balance / f.monthlySpent) : 0;
@@ -231,7 +316,6 @@ export function detailOf(name, list, f, habits, counts, goals, today, dayKey) {
       { title: "Op je rekeningen", value: f.balance == null ? null : euro(f.balance), rows: f.accounts.map((x) => [x.name, euro(+x.balance)]) },
       { title: "Uitgegeven per maand", value: f.monthlySpent == null ? null : euro(f.monthlySpent), rows: f.months.map((x) => [cap(month(x.key)), euro(x.spent)]), note: "Het gemiddelde van de laatste hele maanden, hooguit drie. Geld tussen je eigen rekeningen telt niet mee." });
   }
-  const n = goals.filter((g) => +g.target_value > 0).length;
-  return detail(n === 1 ? "Eén doel met een getal, dus dat is ook je stand." : `Het gemiddelde van je ${n} doelen met een getal is ${per}.`,
-    { title: "Je doelen", rows: goals.map((g) => (+g.target_value > 0 ? [g.title, `${amount(g.current_value)} van ${amount(g.target_value)} ${g.unit || ""}`.trim(), Math.min(1, Math.max(0, g.current_value / g.target_value))] : [g.title, "geen getal, telt niet mee"])) });
+  const scores = goals.map((g) => goalScore(g, f, habits, counts, today, dayKey)), n = scores.filter((x) => x.part != null).length;
+  return detail(n === 1 ? `Eén doel telt mee, dus dat is ook je stand: ${per}.` : `Het gemiddelde van je ${n} doelen is ${per}.`, ...goalBlocks(scores, today));
 }
