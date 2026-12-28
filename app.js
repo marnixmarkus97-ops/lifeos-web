@@ -2,6 +2,7 @@
 // Het dagboek blijft op je telefoon: dat is versleuteld en wordt hier nooit geladen.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
+import { COURSE_HABIT, areas, coursePlace, facts, totalOf, yearAhead } from "./course.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear } from "./home.js";
 
@@ -131,6 +132,7 @@ function monthStory(money) {
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const ROUTES = {
   vandaag: { label: "Vandaag", icon: svg('<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>'), render: viewToday },
+  leven: { label: "Leven", icon: svg('<path d="M12 6.5C10 5 7 4.5 3.5 5v13.5c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5V20"/>'), render: viewLife },
   taken: { label: "Taken", icon: svg('<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.5 2.4 4.6-5"/>'), render: viewTasks },
   agenda: { label: "Agenda", icon: svg('<rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5"/>'), render: viewAgenda },
   geld: { label: "Geld", icon: svg('<rect x="3.5" y="6" width="17" height="13" rx="3"/><path d="M3.5 10.5h17M7 15h3"/>'), render: viewMoney },
@@ -167,15 +169,16 @@ function ring(done, total) {
 async function viewToday() {
   if (route() === "vandaag/doelen") return viewGoals();
   await withData("today", async () => {
-    const [tasks, events, readings, life, shopping, done] = await Promise.all([load.tasks(), load.events(1), load.energy().catch(() => []), load.life(), load.shopping().catch(() => null), load.doneToday()]);
-    return { day: today(), tasks, events, readings, life, shopping, done };
+    const [tasks, events, readings, life, shopping, done, course] = await Promise.all([load.tasks(), load.events(1), load.energy().catch(() => []), load.life(), load.shopping().catch(() => null), load.doneToday(), loadCourse().catch((e) => { console.error(e); return null; })]);
+    if (course) cache.set("course", course);
+    return { day: today(), tasks, events, readings, life, shopping, done, course };
   }, (d) => {
     if (d.day !== today()) return; // stand van gisteren: de verse komt er zo aan
     const { tasks, events, readings, life, shopping } = d, t = d.day;
     const top = tasks.filter((x) => !x.parent_task_id), due = dueToday(top, t).filter((x) => taskKind(x) !== 2).sort(homeOrder);
     const todays = events.filter((e) => onDay(e, t));
     const next = todays.find((e) => !e.all_day && new Date(e.ends_at) > new Date());
-    const n = counts(life), habits = life.habits, water = habits.find(isWater);
+    const n = counts(life), habits = life.habits.filter((x) => x.title !== COURSE_HABIT), water = habits.find(isWater);
     const count = (x) => n.get(x.id + t) || 0, ok = (x) => count(x) >= x.target_per_period;
     const doneN = d.done + habits.filter(ok).length, total = d.done + due.length + habits.length;
     const minutes = life.sleep.filter((x) => x.duration_min >= 60 && dayKey(x.end_at) === t).reduce((a, x) => a + x.duration_min, 0);
@@ -185,10 +188,11 @@ async function viewToday() {
     const date = new Date().toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Amsterdam" }).replace(/\./g, "");
     app.replaceChildren(h(`
       ${homeTabs(0)}
+      <div class="hello"><div class="grow"><h1>${greeting()}</h1><div class="sub">${esc(date)} · ${next ? esc(time(next.starts_at) + " " + next.title) : todays.some((x) => !x.all_day) ? "niets meer vandaag" : "een vrije dag"}</div></div>${ring(doneN, total)}</div>
+      ${d.course && book ? courseTop(courseState({ ...d.course, logs: life.logs })) : ""}
       <div class="cols">
         <div class="stack">
-          <div class="hero day"><div class="grow" style="flex:1;min-width:0"><div>${greeting()}</div><div class="date">${esc(date)}</div><div class="next">${next ? esc(time(next.starts_at) + "  " + next.title) : todays.some((x) => !x.all_day) ? "Niets meer vandaag" : "Een vrije dag"}</div></div>${ring(doneN, total)}</div>
-          <div class="card"><div class="head"><h2>Top 3</h2><a class="link" href="#/taken">${due.length > 3 ? `Alle ${due.length} taken` : "Alle taken"} ›</a></div><div id="due"></div></div>
+          <div class="card"><div class="head"><h2>Eerst dit, dan ben je vrij</h2><a class="link" href="#/taken">${due.length > 3 ? `Alle ${due.length} taken` : "Alle taken"} ›</a></div><div id="due"></div></div>
           ${habits.some((x) => !isWater(x)) ? `<div class="chips">${habits.filter((x) => !isWater(x)).map((x) => `<button class="chip" data-habit="${x.id}" aria-pressed="${ok(x)}">${ok(x) ? "✓ " : ""}${esc(x.title)}</button>`).join("")}</div>` : ""}
           <div class="card strip">
             <button data-water aria-label="Een glas water erbij"><b>${water ? count(water) : 0}/${water?.target_per_period || 8}</b><span>+ water</span></button>
@@ -208,7 +212,7 @@ async function viewToday() {
     const set = (x, value) => {
       if (today() !== t) return render();
       life.logs = life.logs.filter((l) => !(l.habit_id === x.id && l.log_date === t)); life.logs.push({ habit_id: x.id, log_date: t, value });
-      cache.set("today", d); dirty++; rerun(d);
+      cache.set("today", d); cache.drop("course"); dirty++; rerun(d);
       writes = writes.then(() => saveCount(x.id, t, value)).then(() => { dirty--; }, (err) => { console.error(err); dirty--; toast("Opslaan lukte niet"); cache.drop("today"); if (route() === "vandaag") setTimeout(viewToday); });
     };
     app.querySelectorAll("[data-habit]").forEach((b) => b.addEventListener("click", () => { const x = habits.find((y) => y.id === b.dataset.habit); set(x, ok(x) ? 0 : x.target_per_period); }));
@@ -292,6 +296,124 @@ function taskList(root, items, under = "") {
       setTimeout(() => row.remove(), 600);
     } catch (e) { console.error(e); b.disabled = false; b.classList.remove("on"); row.classList.remove("done"); toast("Afvinken lukte niet"); }
   }));
+}
+
+// ---------- jouw leven ----------
+let book = null; // de hoofdstukken veranderen niet terwijl je kijkt
+let courseTab = "vandaag", pastChapter = null;
+
+async function loadBook() { book ??= await fetch("course/chapters.json").then((r) => { if (!r.ok) throw new Error("hoofdstukken"); return r.json(); }); }
+
+async function loadCourse() {
+  await loadBook();
+  const t = today();
+  const opt = (p) => p.catch((e) => { console.error(e); return null; }); // onbekend is geen nul
+  if (DEMO) return { ...demoData.life, ...demoData.course, tasks: demoData.tasks, money: demoData.money };
+  const since = (n) => new Date(addDays(t, -n) + "T00:00:00").toISOString();
+  const [habits, goals, tasks, done, moods, sleep, steps, workouts, money] = await Promise.all([
+    q(sb.from("habits").select("id,title,target_per_period,created_at").eq("active", true).is("deleted_at", null).order("created_at")),
+    q(sb.from("goals").select("title,target_value,current_value").eq("status", "active").is("deleted_at", null)),
+    load.tasks(),
+    opt(q(sb.from("tasks").select("parent_task_id,priority,rrule,completed_at").is("deleted_at", null).eq("status", "done").gte("completed_at", since(28)).limit(1000))),
+    opt(q(sb.from("journal_moods").select("mood_date,mood,energy,stress,satisfaction").gte("mood_date", addDays(t, -14)))),
+    opt(q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", since(14)))),
+    opt(q(sb.from("health_metrics").select("start_at,value").eq("metric", "steps").eq("aggregation", "day_total").gte("start_at", since(14)).order("start_at"))),
+    opt(q(sb.from("workouts").select("start_at,duration_min,sport,kind").is("deleted_at", null).gte("start_at", since(27)))),
+    opt(load.money()),
+  ]);
+  const logs = await q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", addDays(t, -14)).limit(1000));
+  return { habits, goals, tasks, done, moods, sleep, steps, workouts, money, logs };
+}
+
+/** Alles wat de schermen nodig hebben, uit de ruwe rijen. */
+function courseState(raw) {
+  const t = today(), f = facts(raw, t, dayKey), counts = {};
+  raw.logs.forEach((l) => { (counts[l.habit_id] ??= {})[l.log_date] = +l.value; });
+  const habit = raw.habits.find((x) => x.title === COURSE_HABIT);
+  const list = areas(f, raw.habits, counts, raw.goals, t, dayKey);
+  return { f, list, total: totalOf(list), year: yearAhead(f), habit, done: (habit && counts[habit.id]?.[t] >= 1) || false, place: coursePlace(habit ? dayKey(habit.created_at) : null, t, book.chapters.length) };
+}
+
+async function setCourseDone(s, on) {
+  const t = today();
+  if (DEMO) { const c = demoData.life; c.logs = c.logs.filter((l) => !(l.habit_id === s.habit.id && l.log_date === t)); if (on) c.logs.push({ habit_id: s.habit.id, log_date: t, value: 1 }); return; }
+  if (!on) return q(sb.from("habit_logs").delete().eq("habit_id", s.habit.id).eq("log_date", t));
+  // Je telefoon kan hem intussen gemaakt hebben: eerst kijken, dan pas maken.
+  const found = s.habit ? [s.habit] : await q(sb.from("habits").select("id").eq("title", COURSE_HABIT).eq("active", true).is("deleted_at", null).order("created_at").limit(1));
+  const id = found[0]?.id ?? (await q(sb.from("habits").insert({ title: COURSE_HABIT, target_per_period: 1 }).select("id")))[0].id;
+  await q(sb.from("habit_logs").upsert({ habit_id: id, log_date: t, value: 1 }, { onConflict: "habit_id,log_date" }));
+}
+
+const partOf = (i) => book.parts[Math.floor(i / (book.chapters.length / book.parts.length))];
+const chapterLabel = (p) => `Hoofdstuk ${p.index + 1}${p.round > 1 ? ` · ronde ${p.round}` : ""} · ${partOf(p.index)}`;
+const meter = (p) => `<div class="meter"><i style="width:${p ?? 0}%"></i></div>`;
+const showPct = (p) => (p == null ? "–" : p + "%");
+
+/** Groot bovenaan Vandaag: het hoofdstuk en waar je staat. */
+function courseTop(s) {
+  const ch = book.chapters[s.place.index];
+  return `<div class="life">
+    <a class="hero chapter" href="#/leven"><div class="kicker">${esc(chapterLabel(s.place))}</div><div class="serif t1">${esc(ch.title)}</div><p>${esc(ch.lead)}</p><span class="go">${s.done ? "✓ Gedaan vandaag" : "Lees je hoofdstuk"}</span></a>
+    <a class="card standing" href="#/leven/stand" aria-label="Zover ben je: ${showPct(s.total)}. Bekijk de uitleg.">
+      <div class="total"><span class="serif">${showPct(s.total)}</span><div><b>Zover ben je</b><div class="sub">${s.list.filter((a) => a.percent != null).length} van ${s.list.length} kanten gemeten</div></div></div>
+      <div class="six">${s.list.map((a) => `<div><div class="nm"><span>${esc(a.name)}</span><b>${showPct(a.percent)}</b></div>${meter(a.percent)}</div>`).join("")}</div>
+    </a></div>`;
+}
+
+function readerHtml(i, place, s) {
+  const ch = book.chapters[i], now = s != null;
+  return `<article class="read">
+    <header><div class="kicker">${esc(chapterLabel({ index: i, round: place.round }))}</div><h1 class="serif">${esc(ch.title)}</h1><p class="lead">${esc(ch.lead)}</p></header>
+    ${ch.body.map((p) => `<p class="body">${esc(p)}</p>`).join("")}
+    <div class="pair">
+      <section class="card"><div class="kicker">Wat de wetenschap zegt</div><h2 class="serif">${esc(ch.who)}</h2><div>${esc(ch.found)}</div><div class="sub">${esc(ch.source)}</div></section>
+      <section class="card"><div class="kicker">Uit het boek</div><h2 class="serif"><em>${esc(ch.book)}</em></h2><div class="sub">${esc(ch.author)}</div><div>${esc(ch.idea)}</div></section>
+    </div>
+    <h2 class="serif t2">Zo leef je het</h2>
+    <div class="points">${[["Dit hoort erbij", ch.duty], ["De vrijheid die het geeft", ch.freedom], ["De lol ervan", ch.fun]].map(([k, v]) => `<div><div class="kicker">${k}</div>${esc(v)}</div>`).join("")}</div>
+    <section class="hero task"><div class="kicker">${now ? "Jouw opdracht vandaag" : "De opdracht"}</div><div class="serif t3">${esc(ch.action)}</div>
+      ${!now ? "" : s.done ? `<p>Gedaan. Dit telt mee, morgen staat het volgende hoofdstuk klaar.</p><button class="go plain" id="did">Toch niet gedaan</button>` : `<button class="go" id="did">Ik heb het gedaan</button>`}
+    </section></article>`;
+}
+
+function standHtml(s) {
+  const weak = s.list.filter((a) => a.percent != null).sort((a, b) => a.percent - b.percent)[0];
+  return `<div class="giant"><span class="serif">${showPct(s.total)}</span><p>Zover ben je nu. Dit is het gemiddelde van wat gemeten is.</p></div>
+    ${weak && weak.percent < 100 ? `<section class="hero task"><div class="kicker">Hier zit je meeste winst · ${esc(weak.name)}</div><div class="serif t3">${esc(weak.lift)}</div></section>` : ""}
+    <div class="areas">${s.list.map((a) => `<section class="card"><div class="nm big"><h2 class="serif">${esc(a.name)}</h2><span>${a.change ? `<span class="sub">${a.change > 0 ? "+" : ""}${a.change} deze week</span> ` : ""}<b class="serif">${showPct(a.percent)}</b></span></div>${meter(a.percent)}<div class="sub">${esc(a.how)}</div>${a === weak ? "" : `<div>${esc(a.lift)}</div>`}</section>`).join("")}</div>
+    ${s.f.due.length ? `<section class="card"><h2 class="serif">Eerst dit, dan ben je vrij</h2><div id="due"></div></section>` : ""}
+    ${s.year.length ? `<h2 class="serif t2">Zo ziet je jaar eruit in dit tempo</h2><div class="year">${s.year.map(([v, l, m]) => `<div><span class="serif">${esc(v)}</span> <b>${esc(l)}</b><div class="sub">${esc(m)}</div></div>`).join("")}</div>` : ""}`;
+}
+
+function listHtml({ place }) {
+  const per = book.chapters.length / book.parts.length;
+  return `<div class="areas">${book.parts.map((p, n) => `<section><h2 class="serif t2">${esc(p)}</h2><div class="card toc">${book.chapters.slice(n * per, (n + 1) * per).map((ch, k) => {
+    const i = n * per + k, open = i <= place.index || place.round > 1, left = i - place.index;
+    return `<button data-ch="${i}" ${open ? "" : "disabled"} ${left === 0 ? 'aria-current="true"' : ""}><span class="serif">${i + 1}</span><span class="grow">${esc(ch.title)}</span>${left === 0 ? "<small>Vandaag</small>" : open ? "" : `<small>${left === 1 ? "Morgen" : `Over ${left} dagen`}</small>`}</button>`;
+  }).join("")}</div></section>`).join("")}</div>`;
+}
+
+async function viewLife(sub, quiet = false) {
+  courseTab = ["stand", "hoofdstukken"].includes(sub) ? sub : "vandaag"; if (!quiet) pastChapter = null;
+  await withData("course", loadCourse, (raw) => {
+    if (!book) return;
+    const s = courseState(raw);
+    const draw = () => {
+      const tabsHtml = `<div class="seg page-seg" role="group">${[["vandaag", "Vandaag"], ["stand", "Mijn stand"], ["hoofdstukken", "Hoofdstukken"]].map(([k, n]) => `<button data-tab="${k}" aria-pressed="${k === courseTab}">${n}</button>`).join("")}</div>`;
+      app.replaceChildren(h(`<div class="wide-page">${pastChapter == null ? tabsHtml : `<button class="link" id="back">‹ Hoofdstukken</button>`}
+        ${pastChapter != null ? readerHtml(pastChapter, s.place, null) : courseTab === "stand" ? standHtml(s) : courseTab === "hoofdstukken" ? listHtml(s) : readerHtml(s.place.index, s.place, s)}</div>`));
+      app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { location.hash = "#/leven" + (b.dataset.tab === "vandaag" ? "" : "/" + b.dataset.tab); }));
+      app.querySelectorAll("[data-ch]").forEach((b) => b.addEventListener("click", () => { if (+b.dataset.ch === s.place.index) location.hash = "#/leven"; else { pastChapter = +b.dataset.ch; draw(); scrollTo(0, 0); } }));
+      document.getElementById("back")?.addEventListener("click", () => { pastChapter = null; draw(); });
+      const due = document.getElementById("due"); if (due) taskList(due, s.f.due.slice(0, 5));
+      document.getElementById("did")?.addEventListener("click", async (ev) => {
+        ev.target.disabled = true;
+        try { await setCourseDone(s, !s.done); sessionStorage.clear(); viewLife(courseTab); }
+        catch (e) { console.error(e); ev.target.disabled = false; toast("Opslaan lukte niet"); }
+      });
+    };
+    if (pastChapter == null) draw(); // niet onder je vandaan verversen terwijl je een ouder hoofdstuk leest
+  });
 }
 
 let taskFilter = 0;
@@ -527,7 +649,7 @@ function render(quiet) {
   drawTabs(r);
   if (quiet !== true) window.scrollTo(0, 0);
   if (top === "meer" && SUB[sub]) return SUB[sub]();
-  (ROUTES[top] || ROUTES.vandaag).render();
+  (ROUTES[top] || ROUTES.vandaag).render(sub, quiet === true);
 }
 
 async function start() {
@@ -535,6 +657,7 @@ async function start() {
     const { data } = await sb.auth.getSession();
     if (!data.session) return viewLogin();
   }
+  await loadBook().catch(console.error);
   window.onhashchange = render;
   // Op de computer blijft dit venster vaak open staan: kom je terug, dan ververst het stil.
   let left = 0;

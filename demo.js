@@ -35,13 +35,26 @@ export const demoData = {
       { booked_on: d(-3).slice(0, 10), amount: 2450, counterparty: "Werkgever", category: "inkomen", description: "Salaris" },
       { booked_on: d(-4).slice(0, 10), amount: -850, counterparty: "Verhuurder", category: "wonen", is_fixed_cost: true },
       { booked_on: d(-5).slice(0, 10), amount: -41.2, counterparty: "Albert Heijn", category: "boodschappen" },
+      ...[1, 2, 3].flatMap((m) => { const x = new Date(); x.setDate(12); x.setMonth(x.getMonth() - m); const on = x.toISOString().slice(0, 10); return [
+        { booked_on: on, amount: 2450, counterparty: "Werkgever", category: "inkomen", description: "Salaris" },
+        { booked_on: on, amount: -1480, counterparty: "Verhuurder", category: "wonen", is_fixed_cost: true }, { booked_on: on, amount: -720, counterparty: "Jumbo", category: "boodschappen" }]; }),
     ],
   },
+  course: (() => {
+    const back = (n) => Array.from({ length: n }, (_, i) => -i);
+    return {
+      done: back(28).filter((i) => i % 2).map((i) => ({ priority: "normal", completed_at: d(i) })),
+      moods: back(14).map((i) => ({ mood_date: day(i), mood: i > -7 ? 4 : 3, energy: 3, stress: 2, satisfaction: 4 })),
+      sleep: back(14).map((i) => ({ end_at: d(i, 7), duration_min: 390 + ((i * i) % 5) * 15 })),
+      steps: back(14).map((i) => ({ start_at: d(i, 0, 30), value: 6200 + ((i * i) % 7) * 600 })),
+      workouts: [-1, -4, -8, -11, -15, -18, -22].map((i) => ({ start_at: d(i, 18), duration_min: 50, sport: "running", kind: "training" })),
+    };
+  })(),
   energy: readings,
   doneToday: 2,
   life: {
-    habits: [{ id: "w", title: "Water", target_per_period: 8 }, { id: "h1", title: "30 minuten bewegen", goal_id: "g1", target_per_period: 1 }, { id: "h2", title: "Lezen voor het slapen", target_per_period: 1 }, { id: "h3", title: "Telefoon weg om 22:00", target_per_period: 1 }, { id: "h4", title: "Zwemtechniek", goal_id: "g1", target_per_period: 1 }],
-    logs: [{ habit_id: "w", log_date: day(0), value: 5 }, ...[0, 1, 2, 3, 4].map((i) => ({ habit_id: "h1", log_date: day(-i), value: 1 })), { habit_id: "h2", log_date: day(-1), value: 1 }],
+    habits: [{ id: "c", title: "Opdracht van de dag", target_per_period: 1, created_at: d(-8) }, { id: "w", title: "Water", target_per_period: 8 }, { id: "h1", title: "30 minuten bewegen", goal_id: "g1", target_per_period: 1 }, { id: "h2", title: "Lezen voor het slapen", target_per_period: 1 }, { id: "h3", title: "Telefoon weg om 22:00", target_per_period: 1 }, { id: "h4", title: "Zwemtechniek", goal_id: "g1", target_per_period: 1 }],
+    logs: [...[1, 2, 3, 5, 6, 7, 8].map((i) => ({ habit_id: "c", log_date: day(-i), value: 1 })), { habit_id: "w", log_date: day(0), value: 5 }, ...[0, 1, 2, 3, 4].map((i) => ({ habit_id: "h1", log_date: day(-i), value: 1 })), { habit_id: "h2", log_date: day(-1), value: 1 }],
     goals: [{ id: "g1", title: "Halve triatlon", ends_on: day(170), target_value: 40, unit: "trainingen", current_value: 13 }, { id: "g2", title: "Sparen voor reis", ends_on: day(330), target_value: 3000, unit: "euro", current_value: 850 }, { id: "g3", title: "LED-verhuur starten", ends_on: day(120), target_value: null, current_value: 0 }],
     sleep: [{ end_at: d(0, 7), duration_min: 432 }], steps: [{ start_at: d(0, 0, 30), value: 6420 }],
   },
