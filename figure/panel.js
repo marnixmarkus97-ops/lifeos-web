@@ -1,0 +1,44 @@
+// Het blok met het mannetje: je spieren in kleur, en per oefening de beweging met uitleg.
+import { createFigure } from "./figure.js";
+import { EXERCISES, ORDER, fits, label } from "./exercises.js";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const BADGE = { yes: "Past nu", light: "Licht", no: "Niet nu" };
+
+/**
+ * body: { status: [{ key, heat, sore, ready, note }], call, legsSoon }. note is de tekst bij een spier, zoals "gisteren getraind".
+ * Geeft { update(body), destroy() } terug.
+ */
+export function figurePanel(root, body, { move = null } = {}) {
+  let at = move, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, fig = null;
+  root.classList.add("fig");
+  root.innerHTML = `<div class="fig-tabs" role="group" aria-label="Wat wil je zien?"></div>
+    <div class="fig-stage"><canvas role="img"></canvas><div class="fig-views" role="group" aria-label="Kijk van"><button data-view="0">Voor</button><button data-view="-1.5708">Opzij</button><button data-view="3.1416">Achter</button><button data-play></button></div></div><div class="fig-text"></div>`;
+  const canvas = root.querySelector("canvas"), tabs = root.querySelector(".fig-tabs"), text = root.querySelector(".fig-text"), play = root.querySelector("[data-play]");
+  try { fig = createFigure(canvas, { move: at || "walk" }); } catch (e) { console.error(e); }
+  if (!fig) root.querySelector(".fig-stage").innerHTML = `<p class="fig-none">Dit apparaat kan het mannetje niet tonen.</p>`;
+  const heatNow = () => (at ? Object.fromEntries(Object.entries(EXERCISES[at].use).map(([k, v]) => [k, v >= .8 ? 1 : v >= .5 ? .5 : .22])) : Object.fromEntries(body.status.map((s) => [s.key, s.heat])));
+
+  function draw() {
+    tabs.innerHTML = [[null, "Mijn spieren"], ...ORDER.map((k) => [k, EXERCISES[k].name])].map(([k, n]) => { const f = k && fits(k, body).fit; return `<button data-move="${k || ""}" aria-pressed="${at === k}">${n}${f === "yes" ? `<i>past nu</i>` : ""}</button>`; }).join("");
+    tabs.querySelectorAll("button").forEach((b) => { b.onclick = () => { at = b.dataset.move || null; fig?.set({ move: at || "walk", heat: heatNow() }); draw(); tabs.querySelector('[aria-pressed="true"]').focus({ preventScroll: true }); }; });
+    play.textContent = playing ? "Pauze" : "Speel af";
+    if (at) {
+      const x = EXERCISES[at], f = fits(at, body), main = Object.keys(x.use).filter((k) => x.use[k] >= .8), help = Object.keys(x.use).filter((k) => x.use[k] >= .5 && x.use[k] < .8);
+      canvas.setAttribute("aria-label", `Mannetje dat ${x.name.toLowerCase()} voordoet`);
+      text.innerHTML = `<div class="fig-fit ${f.fit}"><b>${BADGE[f.fit]}</b><span>${esc(f.why)}</span></div>
+        <div><h3>${esc(x.name)}</h3><p class="fig-sub">${esc(x.variant)}. ${esc(x.why)}</p></div>
+        <p><b class="fig-red">Vooral</b> ${esc(main.map((k) => label(k).toLowerCase()).join(", "))}${help.length ? `<br><b class="fig-pink">Ook</b> ${esc(help.map((k) => label(k).toLowerCase()).join(", "))}` : ""}</p>
+        <ol>${x.how.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+        <div><h4>Let op</h4><ul>${x.wrong.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>
+        <p class="fig-sub">${x.partner ? "Vraag iemand om mee te kijken of gebruik veiligheidssteunen. " : ""}Begin licht. Stop bij scherpe pijn.</p>`;
+    } else {
+      const hot = body.status.filter((s) => s.heat > 0).sort((a, b) => b.heat - a.heat);
+      canvas.setAttribute("aria-label", hot.length ? `Getrainde spieren: ${hot.map((s) => label(s.key).toLowerCase()).join(", ")}` : "Mannetje zonder getrainde spieren");
+      text.innerHTML = hot.length ? `<div class="fig-list">${hot.map((s) => `<div><i style="--h:${s.heat}"></i><b>${esc(label(s.key))}</b><span>${esc(s.note)}</span></div>`).join("")}</div><p class="fig-sub">Hoe roder, hoe zwaarder of korter geleden.</p>` : `<p class="fig-sub">Nog niets getraind de laatste dagen.</p>`;
+    }
+  }
+  root.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => fig?.set({ view: [+b.dataset.view, .08] }); });
+  play.onclick = () => { playing = !playing; fig?.set({ playing }); draw(); };
+  fig?.set({ heat: heatNow(), playing }); draw();
+  return { update(next) { body = next; fig?.set({ heat: heatNow() }); draw(); }, destroy() { fig?.destroy(); }, get move() { return at; }, get root() { return root; }, figure: fig };
+}

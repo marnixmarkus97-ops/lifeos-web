@@ -10,7 +10,19 @@ const rank = (t) => RANK[t.priority] ?? 1;
 /** 0 = moet, 1 = taak, 2 = routine. */
 export const taskKind = (t) => (rank(t) >= 2 ? 0 : t.priority === "low" || /FREQ=DAILY/.test(t.rrule || "") ? 2 : 1);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const order = (a, b) => cmp(a.due_at ? dayKey(a.due_at) : "9", b.due_at ? dayKey(b.due_at) : "9") || cmp(!!a.due_all_day, !!b.due_all_day) || (a.due_all_day ? 0 : cmp(a.due_at || "", b.due_at || "")) || rank(b) - rank(a);
+/** Snelheid: hoeveel tijd een taak kost. */
+export const EFFORTS = [[5, "Snel klaar"], [15, "Kwartier"], [30, "Half uur"], [60, "Uur"], [120, "Lang"]];
+export const PRIORITIES = [["low", "Laag"], ["normal", "Normaal"], ["high", "Hoog"], ["urgent", "Urgent"]];
+const WEIGHT = { urgent: 40, high: 25, normal: 10, low: 0 };
+/** Wat eerst? Belang en einddatum tellen op; een klus zonder tijdstip die zo klaar is krijgt een klein duwtje. */
+export function taskScore(x, t = dayKey(new Date())) {
+  const d = x.due_at && dayKey(x.due_at);
+  const due = !d ? 0 : d < t ? 30 : d === t ? 25 : d === addDays(t, 1) ? 15 : d <= addDays(t, 7) ? 8 : 2;
+  const quick = x.due_at && !x.due_all_day ? 0 : x.effort_minutes === 5 ? 4 : x.effort_minutes === 15 ? 2 : 0;
+  return (WEIGHT[x.priority] ?? 10) + due + quick;
+}
+const order = (a, b) => taskScore(b) - taskScore(a) || cmp(a.due_at ? dayKey(a.due_at) : "9", b.due_at ? dayKey(b.due_at) : "9") || cmp(!!a.due_all_day, !!b.due_all_day) || (a.due_all_day ? 0 : cmp(a.due_at || "", b.due_at || ""));
+
 export const homeOrder = (a, b) => taskKind(a) - taskKind(b) || order(a, b);
 export const dueToday = (tasks, t) => tasks.filter((x) => x.due_at && dayKey(x.due_at) <= t);
 

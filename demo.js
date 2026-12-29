@@ -10,17 +10,38 @@ for (let i = 14 * 24; i >= 0; i--) {
   gas += hr >= 6 && hr <= 9 ? 0.18 : hr >= 17 && hr <= 22 ? 0.12 : 0.01;
   readings.push({ at: at.toISOString(), import_t1: t1, import_t2: 0, gas_m3: gas });
 }
+// Getekende kleding, zodat het voorbeeld zonder foto's werkt.
+const cloth = (paths) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 120">${paths}</svg>`);
+const shirt = (c) => cloth(`<path d="M34 14q16 12 32 0l26 14-9 24-13-6v60H30V46l-13 6-9-24z" fill="${c}"/>`), pants = (c) => cloth(`<path d="M30 6h40l6 108H56L50 42l-6 72H24z" fill="${c}"/>`), shoes = (c) => cloth(`<path d="M8 78V54h14l22 18v12H8zM56 78V54h14l22 18v12H56z" fill="${c}"/>`);
+
 export const demoData = {
+  closet: {
+    me: "ik", at: { owner_id: "o", name: "Sam", mine: new URLSearchParams(location.search).get("demo") !== "mama" }, list: [{ owner_id: "o", name: "Sam", mine: true }],
+    data: {
+      garments: [["1", "Wit overhemd", "top", shirt("#f4f4f2"), 6], ["2", "Donkerblauwe coltrui", "knit", shirt("#223763"), 9, true], ["3", "Grijze hoodie", "knit", shirt("#8b8f96"), 4], ["4", "Zwarte jeans", "bottom", pants("#26262a"), 12, true], ["5", "Beige chino", "bottom", pants("#c2a878"), 5], ["6", "Witte sneakers", "shoes", shoes("#f7f7f7"), 14], ["7", "Groene parka", "jacket", shirt("#43583a"), 3]].map(([id, name, kind, img, wears, dirty]) => ({ id, name, kind, img, wears, dirty })),
+      outfits: [{ id: "u1", name: "Uit eten met vrienden", items: ["1", "4", "7", "6"], times: 3, liked: true }, { id: "u2", name: "Naar kantoor", items: ["2", "5", "6"], times: 5 }, { id: "u3", name: "Zondag", items: ["3", "4"], times: 0 }],
+      days: [{ day: day(0), name: "Naar kantoor", items: ["2", "5", "6"] }, { day: day(-1), name: "Uit eten met vrienden", items: ["1", "4", "7", "6"], liked: true }, { day: day(-3), name: "Zondag", items: ["3", "4"], liked: false }],
+    },
+    reactions: [{ author_id: "m", author_name: "Mama", kind: "day", target: day(-1), liked: true, body: "Staat je goed!" }],
+  },
   tasks: [
-    { id: "1", title: "Zorgverzekering vergelijken", due_at: d(-1), due_all_day: true, status: "open", priority: "high" },
+    { id: "1", title: "Zorgverzekering vergelijken", due_at: d(-1), due_all_day: true, status: "open", priority: "high", effort_minutes: 30, next_step: "Zoek je polis op" },
+    { id: "7", title: "Mail naar bol.com over mijn vermiste pakket", due_at: d(0), due_all_day: true, status: "open", priority: "normal", effort_minutes: 5 },
     { id: "2", title: "Fiets naar de werkplaats", due_at: d(0), due_all_day: true, status: "open" },
     { id: "3", title: "Cadeau voor zaterdag", due_at: d(2), due_all_day: true, status: "open" },
     { id: "5", title: "Moeder bellen", due_at: d(0, 17), due_all_day: false, status: "open" },
     { id: "6", title: "Bed opmaken", due_at: d(0), due_all_day: true, status: "open", rrule: "FREQ=DAILY" },
     { id: "4", title: "Huurcontract doorlezen", due_at: null, due_all_day: true, status: "open" },
   ],
+  prepared: { kind: "mail", to: "klantenservice@voorbeeld.nl", subject: "Pakket niet ontvangen", missing: ["bestelnummer"], next_step: "Zoek je bestelnummer op", text: "Beste,\n\nMijn pakket met bestelnummer [bestelnummer] is niet aangekomen. Kunt u nagaan waar het is en mij laten weten wanneer ik het krijg?\n\nMet vriendelijke groet,\nSam" },
+  training: {
+    workouts: [{ id: "t1", start_at: d(-1, 14), duration_min: 40, sport: "running", kind: "training", perceived_effort: 6, muscles: null, origin: "health_connect" },
+      { id: "t2", start_at: d(-6, 18), duration_min: 35, sport: "fitness", kind: "training", perceived_effort: 6, muscles: ["chest", "shoulders", "core"], origin: "manual" }],
+    soreness: [], sleep: [{ end_at: d(0, 7), duration_min: 432 }],
+  },
   events: [
-    { id: "a", title: "Hockeytraining", starts_at: d(0, 19, 30), ends_at: d(0, 21), all_day: false, location_text: "Sportpark" },
+    { id: "s:1", series_id: "s", recurrence_id: d(0, 18, 30), title: "Rustig lopen (30 min, RPE 4-5)", kind: "sport", origin: "ai", starts_at: d(0, 18, 30), ends_at: d(0, 19), all_day: false },
+    { id: "a", title: "Hockeytraining", starts_at: d(2, 19, 30), ends_at: d(2, 21), all_day: false, location_text: "Sportpark" },
     { id: "b", title: "Tandarts", starts_at: d(1, 10), ends_at: d(1, 10, 30), all_day: false },
     { id: "d", title: "Overleg", starts_at: d(1, 10, 15), ends_at: d(1, 11, 30), all_day: false },
     { id: "e", title: "Verjaardag Lisa", starts_at: d(-1, 0), ends_at: d(-1, 0), all_day: true },
@@ -59,7 +80,8 @@ export const demoData = {
     goals: [{ id: "g1", title: "Halve triatlon", measure: "triathlon_70.3", ends_on: day(174), target_value: 40, unit: "trainingen", current_value: 13 }, { id: "g2", title: "Sparen voor reis", starts_on: day(-70), base: 850, ends_on: day(262), target_value: 3000, unit: "euro", current_value: 850 }, { id: "g3", title: "LED-verhuur starten", ends_on: day(162), target_value: null, current_value: 0 }, { id: "g4", title: "20 boeken lezen", starts_on: day(-20), base: 4, ends_on: `${+day(20).slice(0, 4)}-12-31`, target_value: 20, unit: "boeken", current_value: 4 }, { id: "g5", title: "Stadsloop, 10 km", measure: "event", starts_on: day(-10), ends_on: day(90), current_value: 0 }],
     sleep: [{ end_at: d(0, 7), duration_min: 432 }], steps: [{ start_at: d(0, 0, 30), value: 6420 }],
   },
-  shopping: { list: { id: "l", name: "Huis" }, items: [
+  house: { me: "ik", id: "h", mine: true, members: [{ member_user_id: "m", member_name: "Mama" }], items: [["h1", "Plinten", "m"], ["h2", "Kabelgootje bij de tv", "ik"], ["h3", "Houder voor de PlayStation achter de tv", "ik"], ["h4", "Verf voor de gang", "m", true]].map(([id, name, user_id, checked = false], i) => ({ id, name, user_id, checked, created_at: d(-9 + i) })) },
+  shopping: { list: { id: "l", name: "Boodschappen" }, items: [
     { id: "s1", name: "Havermout", checked: false }, { id: "s2", name: "Bananen", checked: false, quantity: 6 }, { id: "s3", name: "Koffie", checked: true },
   ] },
 };

@@ -6,6 +6,11 @@ import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailO
 import * as notes from "./notes.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes, weekSteps } from "./home.js";
+import { openMenu, openTask, wireMenu, effortLabel } from "./taskmenu.js";
+import { MUSCLES, SORE, muscleNames, trainingDay } from "./training.js";
+import { closetPage } from "./closet.js";
+import { housePart } from "./house.js";
+import { figurePanel } from "./figure/panel.js";
 
 const { createClient } = window.supabase; // supabase.js 2.49.1, zelf meegeleverd zodat er geen code van een andere site draait
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -50,19 +55,19 @@ async function q(promise) { const { data, error } = await promise; if (error) th
 const load = {
   async tasks() {
     if (DEMO) return demoData.tasks;
-    return q(sb.from("tasks").select("id,parent_task_id,title,notes,due_at,due_all_day,priority,status,category,rrule").is("deleted_at", null)
+    return q(sb.from("tasks").select("id,parent_task_id,title,notes,due_at,due_all_day,priority,status,category,rrule,effort_minutes,next_step,prepared").is("deleted_at", null)
       .in("status", ["open", "in_progress", "waiting"]).order("due_at", { ascending: true, nullsFirst: false }).limit(200));
   },
   async events(days = 14, start = today()) {
     if (DEMO) return demoData.events;
     const from = new Date(start + "T00:00:00");
     const to = new Date(from); to.setDate(to.getDate() + days);
-    const cols = "id,series_id,recurrence_id,is_cancelled,title,starts_at,ends_at,all_day,location_text";
+    const cols = "id,series_id,recurrence_id,is_cancelled,title,description,starts_at,ends_at,all_day,location_text,kind,origin,important";
     const back = new Date(from); back.setDate(back.getDate() - 31);
     const [inRange, moved, series] = await Promise.all([
       q(sb.from("events").select(cols).is("deleted_at", null).gte("ends_at", from.toISOString()).lt("starts_at", to.toISOString())),
       q(sb.from("events").select(cols).is("deleted_at", null).gte("recurrence_id", back.toISOString()).lt("recurrence_id", to.toISOString())),
-      q(sb.from("recurring_events").select("id,title,location_text,all_day,dtstart,duration,rrule,until_at").is("deleted_at", null).lt("dtstart", to.toISOString())),
+      q(sb.from("recurring_events").select("id,title,description,location_text,kind,origin,important,all_day,dtstart,duration,rrule,until_at").is("deleted_at", null).lt("dtstart", to.toISOString())),
     ]);
     const rows = [...new Map([...inRange, ...moved].map((r) => [r.id, r])).values()];
     return occurrences(rows, series, from, to);
@@ -88,7 +93,7 @@ const load = {
     const [habits, logs, goals, sleep, steps] = await Promise.all([
       q(sb.from("habits").select("id,title,goal_id,target_per_period,rrule").eq("active", true).is("deleted_at", null).order("created_at")),
       q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", since).order("log_date", { ascending: false }).limit(1000)),
-      q(sb.from("goals").select("id,title,measure,starts_on,ends_on,target_value,unit,current_value").eq("status", "active").is("deleted_at", null).order("created_at")),
+      q(sb.from("goals").select("id,title,measure,starts_on,ends_on,target_value,unit,current_value").eq("status", "active").is("deleted_at", null).or("pot.is.null,pot.neq.locked").order("created_at")),
       q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", week)).catch(() => []),
       q(sb.from("health_metrics").select("start_at,value").eq("metric", "steps").eq("aggregation", "day_total").gte("start_at", week)).catch(() => []),
     ]);
@@ -103,6 +108,16 @@ const load = {
   async doneToday() {
     if (DEMO) return demoData.doneToday;
     return (await q(sb.from("tasks").select("id").is("deleted_at", null).is("parent_task_id", null).eq("status", "done").gte("completed_at", new Date(today() + "T00:00:00").toISOString()).limit(200))).length;
+  },
+  /** Wat je trainde en waar je spierpijn had: genoeg om te weten welke spieren hersteld zijn. */
+  async training() {
+    if (DEMO) return demoData.training;
+    const [workouts, soreness, sleep] = await Promise.all([
+      q(sb.from("workouts").select("id,start_at,duration_min,sport,kind,perceived_effort,muscles,origin").is("deleted_at", null).gte("start_at", new Date(addDays(today(), -42) + "T00:00:00").toISOString())),
+      q(sb.from("muscle_soreness").select("day,muscle,level").gte("day", addDays(today(), -10))),
+      q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", new Date(today() + "T00:00:00").toISOString())).catch(() => []),
+    ]);
+    return { workouts, soreness, sleep };
   },
   async shopping() {
     if (DEMO) return demoData.shopping;
@@ -146,16 +161,61 @@ const ROUTES = {
   meer: { label: "Meer", narrow: true, icon: svg('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>'), render: viewMore },
 };
 const ICONS = {
+  training: svg('<path d="M3 12h2M19 12h2M7 7v10M17 7v10M7 12h10"/>'),
   energie: svg('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'), boodschappen: svg('<path d="M3.5 5h2.2l2 10h9.6l2-7H6.4"/><circle cx="9.5" cy="19" r="1.2"/><circle cx="16" cy="19" r="1.2"/>'),
+  kleding: svg('<path d="M12 8.5V7.6a2.1 2.1 0 1 0-2.1-2.1M12 8.5l8.3 6.2a1.3 1.3 0 0 1-.8 2.3h-15a1.3 1.3 0 0 1-.8-2.3z"/>'),
   uiterlijk: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/>'),
 };
-const SUB = { energie: viewEnergy, boodschappen: viewShopping, uiterlijk: viewLook };
+const SUB = { training: viewTraining, energie: viewEnergy, boodschappen: viewShopping, kleding: viewCloset, uiterlijk: viewLook };
+
+// Wie alleen meekijkt in de kast van een ander heeft zelf geen gegevens: die ziet alleen de kledingpagina.
+let guest = DEMO ? new URLSearchParams(location.search).get("demo") === "mama" : localStorage.getItem("guest") === "1";
+let guestPages = (localStorage.getItem("guest-pages") || "kleding").split(","); // wat er met een gast gedeeld is
+let house = null;
+const housing = () => (house ??= housePart({ sb, demo: DEMO ? demoData.house : null, toast, redraw, save: queue }));
+/** Voor wie de huislijst met je deelt: geen boodschappen en niets anders van LifeOS. */
+async function viewHouse() {
+  const part = housing();
+  await withData("house", part.read, (s) => {
+    app.replaceChildren(h(`${header("Spullen voor huis")}${s.id ? part.html(s, false) : `<div class="card"><p>Deze lijst wordt niet meer met je gedeeld.</p></div>`}<button class="link" data-out>Uitloggen</button>`));
+    part.wire(app, s); app.querySelector("[data-out]").addEventListener("click", signOut);
+  });
+}
+/** Wat is er met mij gedeeld als ik zelf geen LifeOS heb? null: niet te zien, []: niets of ik heb mijn eigen gegevens. */
+async function sharedWithMe(me) {
+  const [closets, lists] = await Promise.all([q(sb.rpc("my_closets")).catch(() => null), q(sb.from("shopping_lists").select("user_id").is("deleted_at", null)).catch(() => null)]);
+  if (!lists) return null;
+  if (closets?.some((c) => c.mine) || lists.some((l) => l.user_id === me)) return [];
+  return [...(lists.length ? ["huis"] : []), ...(closets?.length ? ["kleding"] : [])];
+}
+let closet = null;
+async function viewCloset() {
+  closet ??= closetPage({
+    sb, demo: DEMO ? demoData.closet : null, app, h, header, today, toast, onOut: signOut,
+    onGuest: (yes) => { yes ||= guest && guestPages.includes("huis"); if (yes === guest) return; guest = yes; if (yes) localStorage.setItem("guest", "1"); else localStorage.removeItem("guest"); render(true); },
+  });
+  await withData("closet", closet.read, closet.draw);
+}
+async function signOut() { await sb.auth.signOut(); await notes.dropKey(); sessionStorage.clear(); ["guest", "guest-pages", "known"].forEach((k) => localStorage.removeItem(k)); location.hash = ""; location.reload(); }
 
 function greeting() { const u = new Date().getHours(); return u < 6 ? "Goedenacht" : u < 12 ? "Goedemorgen" : u < 18 ? "Goedemiddag" : "Goedenavond"; }
 
 // Laat de oude stand staan en ververs stil; meld alleen een fout.
-let rerun = () => {};
-async function withData(key, loader, draw) {
+let rerun = () => {}, shown = null;
+/** Een wijziging meteen laten zien; de andere schermen halen straks verse gegevens op. */
+function redraw() {
+  if (!shown) return;
+  const { key, data, draw } = shown;
+  ["today", "tasks", "course", "training"].forEach((k) => cache.drop(k)); cache.set(key, data); draw(data);
+}
+/** Bewaren gaat één voor één, zodat een oude stand nooit over een nieuwe heen valt. */
+function queue(save) {
+  dirty++;
+  const mine = writes.then(save); writes = mine.then(() => { dirty--; }, () => { dirty--; });
+  return mine;
+}
+async function withData(key, loader, paint) {
+  const draw = (data) => { shown = { key, data, draw }; return paint(data); };
   const old = cache.get(key), at = route(); rerun = draw;
   if (old) draw(old); else app.replaceChildren(h(`<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`));
   try { await writes; const fresh = await loader(); if (dirty) return; cache.set(key, fresh); if (route() === at) draw(fresh); }
@@ -176,14 +236,15 @@ function ring(done, total) {
 async function viewToday() {
   if (route() === "vandaag/doelen") return viewGoals();
   await withData("today", async () => {
-    const [tasks, events, readings, life, shopping, done, course] = await Promise.all([load.tasks(), load.events(1), load.energy().catch(() => []), load.life(), load.shopping().catch(() => null), load.doneToday(), loadCourse().catch((e) => { console.error(e); return null; })]);
+    const [tasks, events, readings, life, shopping, done, course, training] = await Promise.all([load.tasks(), load.events(8), load.energy().catch(() => []), load.life(), load.shopping().catch(() => null), load.doneToday(), loadCourse().catch((e) => { console.error(e); return null; }), load.training().catch((e) => { console.error(e); return null; })]);
     if (course) cache.set("course", course);
-    return { day: today(), tasks, events, readings, life, shopping, done, course };
+    return { day: today(), tasks, events, readings, life, shopping, done, course, training };
   }, (d) => {
     if (d.day !== today()) return; // stand van gisteren: de verse komt er zo aan
     const { tasks, events, readings, life, shopping } = d, t = d.day;
     const top = tasks.filter((x) => !x.parent_task_id), due = dueToday(top, t).filter((x) => taskKind(x) !== 2).sort(homeOrder);
     const todays = events.filter((e) => onDay(e, t));
+    const move = d.training && trainingDay(d.training, events, t);
     const next = todays.find((e) => !e.all_day && new Date(e.ends_at) > new Date());
     const n = counts(life), habits = life.habits.filter((x) => x.title !== COURSE_HABIT && x.title !== KEPT), daily = habits.filter((x) => !isWeekly(x)), water = habits.find(isWater);
     const count = (x) => n.get(x.id + t) || 0;
@@ -211,13 +272,15 @@ async function viewToday() {
           </div>
         </div>
         <div class="stack">
+          ${move ? trainingCard(move) : ""}
           ${now.length ? `<div class="card"><div class="head"><h2>Voor je doel</h2><a class="link" href="#/vandaag/doelen">Alle doelen ›</a></div>${stepRow(now[0])}</div>` : ""}
-          <div class="card"><div class="head"><h2>Vandaag in je agenda</h2><a class="link" href="#/agenda">Week ›</a></div><div>${todays.map(eventRow).join("") || `<div class="empty-note">Geen afspraken.</div>`}</div></div>
+          <div class="card"><div class="head"><h2>Vandaag in je agenda</h2><a class="link" href="#/agenda">Week ›</a></div><div>${todays.map((e) => eventRow(e)).join("") || `<div class="empty-note">Geen afspraken.</div>`}</div></div>
           ${e ? `<a class="tile" href="#/meer/energie" style="text-decoration:none"><div class="t">Energie vandaag</div><div class="v">${eur(e.kwh * PRICE_KWH + e.gas * PRICE_GAS, 2)}</div><div class="s">${num(e.kwh)} kWh stroom en ${num(e.gas, 2)} m³ gas</div></a>` : ""}
         </div>
       </div>
     `));
     taskList(document.getElementById("due"), due.slice(0, 3), "Vandaag");
+    if (move) wireTraining(move, d.training, d);
     wireSteps(now, "today", d);
     // Tikken telt meteen; één schrijfactie tegelijk, zodat snel tikken nooit een oude stand bewaart.
     const set = (x, value, k = t) => {
@@ -338,7 +401,7 @@ async function completeTask(t) {
   const next = nextDue(t); if (!next) return;
   const id = crypto.randomUUID();
   const { error } = await sb.from("tasks").insert({
-    id, parent_task_id: t.parent_task_id, title: t.title, notes: t.notes, category: t.category, priority: t.priority, rrule: t.rrule,
+    id, parent_task_id: t.parent_task_id, title: t.title, notes: t.notes, category: t.category, priority: t.priority, rrule: t.rrule, effort_minutes: t.effort_minutes, next_step: t.next_step,
     due_at: next.toISOString(), due_all_day: t.due_all_day, origin: "automation", recurrence_parent_id: t.id,
   });
   if (error?.code === "23505") return; // de telefoon was ons voor
@@ -346,23 +409,76 @@ async function completeTask(t) {
   if (reminders[0] && t.due_at) await q(sb.from("reminders").insert({ task_id: id, title: t.title, remind_at: new Date(+next + (new Date(reminders[0].remind_at) - new Date(t.due_at))).toISOString() }));
 }
 
+/** Bewaart wat je aan een taak veranderde. { day } wordt een echte datum; de tijd blijft staan en je herinnering schuift mee. */
+async function saveTask(t, change) {
+  const { day, ...patch } = change, old = { ...t };
+  if (day !== undefined) {
+    if (day) { patch.due_all_day = t.due_at ? t.due_all_day : true; patch.due_at = new Date(`${day}T${patch.due_all_day ? "00:00" : time(t.due_at)}:00`).toISOString(); }
+    else Object.assign(patch, { due_at: null, due_all_day: true, rrule: null }); // zonder datum kan een taak niet terugkomen
+  }
+  const row = document.activeElement?.closest?.(".row[data-id]")?.dataset.id;
+  Object.assign(t, patch); redraw();
+  if (row) app.querySelector(`.row[data-id="${row}"] [data-more]`)?.focus({ preventScroll: true });
+  try {
+    await queue(async () => {
+      if (DEMO) return;
+      const saved = await q(sb.from("tasks").update(patch).eq("id", t.id).neq("status", "done").is("deleted_at", null).select("id"));
+      if (!saved.length) throw new Error("taak is er niet meer");
+      if (day !== undefined && old.due_at) await moveReminder("task_id", t.id, patch.due_at && new Date(patch.due_at) - new Date(old.due_at));
+    });
+    return true;
+  } catch (e) { console.error(e); Object.assign(t, old); redraw(); toast("Opslaan lukte niet"); return false; }
+}
+/** shift in milliseconden; null = de herinnering vervalt. */
+async function moveReminder(col, id, shift) {
+  const list = await q(sb.from("reminders").select("id,remind_at").eq(col, id).eq("status", "scheduled").is("deleted_at", null));
+  for (const r of list) {
+    const at = shift == null ? null : new Date(+new Date(r.remind_at) + shift);
+    await q(sb.from("reminders").update(at && at > new Date() ? { remind_at: at.toISOString() } : { status: "cancelled" }).eq("id", r.id));
+  }
+}
+
+/** Vraagt een antwoord aan, alleen als jij erom vraagt. Het tweede keer openen kost niets: dan is het al bewaard. */
+async function prepareTask(t, refresh, seen) {
+  if (DEMO) { await new Promise((r) => setTimeout(r, 500)); t.prepared = { ...demoData.prepared }; return t.prepared; }
+  const { data, error } = await sb.functions.invoke("task-prepare", { body: { task_id: t.id, refresh, ...seen } });
+  if (error) {
+    const said = await error.context?.json?.().catch(() => null);
+    throw new Error(said?.message || "Een antwoord maken lukt nu niet. Probeer het zo nog eens.");
+  }
+  t.prepared = data.prepared;
+  if (!data.saved) await saveTask(t, { prepared: data.prepared });
+  ["today", "tasks", "course"].forEach((k) => cache.drop(k));
+  return data.prepared;
+}
+const showTask = (t, options) => openTask(t, { save: (change) => saveTask(t, change), prepare: (refresh, seen) => prepareTask(t, refresh, seen), toast }, options);
+
 function taskList(root, items, under = "") {
+  const find = (row) => items.find((x) => x.id === row.dataset.id);
+  const about = (x) => [{ urgent: "Urgent", high: "Hoog" }[x.priority], effortLabel(x.effort_minutes), x.prepared ? "antwoord klaar" : "", x.rrule ? "komt terug" : "", x.next_step].filter(Boolean).join(" · ");
   root.replaceChildren(h(items.map((x) => `
     <div class="row" data-id="${x.id}">
       <button class="check" aria-label="${esc(x.title)} afvinken"></button>
-      <div class="grow"><div class="title">${esc(x.title)}</div>${x.rrule ? `<div class="sub">komt terug</div>` : ""}</div>
+      <button class="grow open-task"><span class="title">${esc(x.title)}</span>${about(x) ? `<span class="sub">${esc(about(x))}</span>` : ""}</button>
       <div class="when ${x.due_at && dayKey(x.due_at) < today() ? "err" : ""}">${esc(under ? dueLabel(x).replace(new RegExp("^" + under + " ?", "i"), "") : dueLabel(x))}</div>
+      <button class="more" data-more aria-haspopup="menu" aria-label="Meer voor ${esc(x.title)}">⋮</button>
     </div>`).join("") || `<div class="empty-note">Niets te doen.</div>`));
-  root.querySelectorAll(".check").forEach((b) => b.addEventListener("click", async () => {
-    const row = b.closest(".row"); const id = row.dataset.id;
+  const finish = async (row) => {
+    const b = row.querySelector(".check"), id = row.dataset.id;
     if (b.disabled) return;
     b.disabled = true; b.classList.add("on"); row.classList.add("done");
     try {
-      if (DEMO) demoData.tasks = demoData.tasks.filter((x) => x.id !== id); else await completeTask(items.find((x) => x.id === id));
+      if (DEMO) demoData.tasks = demoData.tasks.filter((x) => x.id !== id); else await completeTask(find(row));
       sessionStorage.clear();
       setTimeout(() => row.remove(), 600);
     } catch (e) { console.error(e); b.disabled = false; b.classList.remove("on"); row.classList.remove("done"); toast("Afvinken lukte niet"); }
-  }));
+  };
+  root.querySelectorAll(".check").forEach((b) => b.addEventListener("click", () => finish(b.closest(".row"))));
+  root.querySelectorAll(".open-task").forEach((b) => b.addEventListener("click", () => showTask(find(b.closest(".row")))));
+  wireMenu(root, (row, at) => {
+    const t = find(row);
+    openMenu(t, row.querySelector("[data-more]"), at, { open: (focus) => showTask(t, { focus }), done: () => finish(row), prepare: () => showTask(t, { prepare: true }), set: (change) => saveTask(t, change) });
+  });
 }
 
 // ---------- jouw leven ----------
@@ -379,7 +495,7 @@ async function loadCourse() {
   const since = (n) => new Date(addDays(t, -n) + "T00:00:00").toISOString();
   const [habits, goals, tasks, done, moods, sleep, steps, workouts, money] = await Promise.all([
     q(sb.from("habits").select("id,title,goal_id,target_per_period,rrule,created_at").eq("active", true).is("deleted_at", null).order("created_at")),
-    q(sb.from("goals").select("id,title,starts_on,ends_on,measure,target_value,current_value,unit").eq("status", "active").is("deleted_at", null)),
+    q(sb.from("goals").select("id,title,starts_on,ends_on,measure,target_value,current_value,unit").eq("status", "active").is("deleted_at", null).or("pot.is.null,pot.neq.locked")),
     load.tasks(),
     opt(q(sb.from("tasks").select("title,parent_task_id,priority,rrule,completed_at").is("deleted_at", null).eq("status", "done").gte("completed_at", since(28)).limit(1000))),
     opt(q(sb.from("journal_moods").select("mood_date,mood,energy,stress,satisfaction").gte("mood_date", addDays(t, -14)))),
@@ -584,7 +700,7 @@ async function viewAgenda() {
       <div class="hours">${Array.from({ length: rows - 1 }, (_, i) => `<span style="top:${(i + 1) * 44}px">${first + i + 1}:00</span>`).join("")}</div>
       ${days.map((d, i) => `<div class="col">${d === t && nowMin >= first * 60 && nowMin <= last * 60 ? `<div class="nowline" style="top:${y(nowMin)}px"></div>` : ""}${layout(timed[i]).map((x) => `<div class="ev" title="${esc(`${time(x.e.starts_at)}–${time(x.e.ends_at)} ${x.e.title}${x.e.location_text ? ", " + x.e.location_text : ""}`)}" style="top:${y(x.a) + 1}px;height:${Math.max(24, y(x.b) - y(x.a) - 2)}px;left:calc(${(x.col / x.cols) * 100}% + 2px);width:calc(${100 / x.cols}% - 4px)"><b>${esc(x.e.title)}</b>${x.b - x.a >= 45 ? esc(time(x.e.starts_at)) : ""}</div>`).join("")}</div>`).join("")}
     </div>`;
-    const list = () => days.filter((d) => events.some((e) => onDay(e, d))).map((d) => `<div class="label">${d === t ? "Vandaag" : esc(name(d, { weekday: "long", day: "numeric", month: "long" }))}</div><div class="card"><div>${events.filter((e) => onDay(e, d)).map(eventRow).join("")}</div></div>`).join("") || `<div class="card"><div class="empty-note">Niets deze week. Ruimte genoeg.</div></div>`;
+    const list = () => days.filter((d) => events.some((e) => onDay(e, d))).map((d) => `<div class="label">${d === t ? "Vandaag" : esc(name(d, { weekday: "long", day: "numeric", month: "long" }))}</div><div class="card"><div>${events.filter((e) => onDay(e, d)).map((e) => eventRow(e)).join("")}</div></div>`).join("") || `<div class="card"><div class="empty-note">Niets deze week. Ruimte genoeg.</div></div>`;
     app.replaceChildren(h(`
       ${header(`${name(days[0], { day: "numeric", month: "short" })} – ${name(days[6], { day: "numeric", month: "short" })}`, null, `${from === mondayOf(t) ? "" : `<button class="link" data-w="0">Vandaag</button>`}<button class="icon-btn" data-w="-7" aria-label="Vorige week">‹</button><button class="icon-btn" data-w="7" aria-label="Volgende week">›</button>`)}
       ${wide ? grid() : list()}`));
@@ -623,8 +739,10 @@ function viewMore() {
   app.replaceChildren(h(`
     ${header("Meer")}
     <div class="grid">
+      ${tile("Training", "Wat kan vandaag", "herstel en kracht", "#/meer/training")}
       ${tile("Energie", "Stroom en gas", "per dag, met kosten", "#/meer/energie")}
       ${tile("Boodschappen", "Lijst", "toevoegen en afvinken", "#/meer/boodschappen")}
+      ${tile("Kleding", "Je kast", "combinaties en wat je aanhad", "#/meer/kleding")}
       ${tile("Uiterlijk", "Stijl en kleur", "licht, donker, zwart", "#/meer/uiterlijk")}
       ${tile("Als app", "Installeren", "op je computer of iPhone", "#/meer/uiterlijk")}
     </div>
@@ -633,7 +751,7 @@ function viewMore() {
       ${DEMO ? "" : `<button class="link" id="out">Uitloggen</button>`}
     </div>
   `));
-  document.getElementById("out")?.addEventListener("click", async () => { await sb.auth.signOut(); await notes.dropKey(); sessionStorage.clear(); location.hash = ""; location.reload(); });
+  document.getElementById("out")?.addEventListener("click", signOut);
 }
 
 async function viewEnergy() {
@@ -666,13 +784,16 @@ async function viewEnergy() {
 }
 
 async function viewShopping() {
-  await withData("shopping", load.shopping, ({ list, items }) => {
+  const part = housing();
+  await withData("shopping", async () => { const [shopping, home] = await Promise.all([load.shopping(), part.read().catch((e) => { console.error(e); return null; })]); return { ...shopping, home }; }, ({ list, items, home }) => {
     app.replaceChildren(h(`
       ${header("Boodschappen", "#/meer")}
       ${list ? `<form class="add" id="add"><input name="t" placeholder="Wat moet er nog in huis?" autocomplete="off" aria-label="Product toevoegen" maxlength="200"><button class="btn">Voeg toe</button></form>
       <div class="card"><div id="items">${items.map((x) => `<div class="row ${x.checked ? "done" : ""}" data-id="${x.id}"><button class="check ${x.checked ? "on" : ""}" aria-label="${esc(x.name)} ${x.checked ? "terugzetten" : "afvinken"}" aria-pressed="${x.checked}"></button><div class="grow title">${esc(x.name)}</div>${x.quantity ? `<div class="when">${esc(num(x.quantity, 0))} ${esc(x.unit || "")}</div>` : ""}</div>`).join("") || `<div class="empty-note">De lijst is leeg.</div>`}</div></div>`
       : `<div class="card"><div class="empty-note">Je hebt nog geen boodschappenlijst. Maak er een in de app op je telefoon.</div></div>`}
+      ${home ? part.html(home) : ""}
     `));
+    if (home) part.wire(app, home);
     document.querySelectorAll("#items .check").forEach((b) => b.addEventListener("click", async () => {
       const row = b.closest(".row"); const on = !b.classList.contains("on");
       b.classList.toggle("on", on); row.classList.toggle("done", on); b.setAttribute("aria-pressed", on);
@@ -684,6 +805,79 @@ async function viewShopping() {
       try { if (DEMO) demoData.shopping.items.push({ id: crypto.randomUUID(), name, checked: false }); else await q(sb.from("shopping_items").insert({ list_id: list.id, name })); sessionStorage.removeItem(PRE + "shopping"); viewShopping(); }
       catch (e) { console.error(e); ev.target.t.value = name; toast("Opslaan lukte niet"); }
     });
+  });
+}
+
+// ---------- training ----------
+const weekday = (d) => (d === addDays(today(), 1) ? "morgen" : new Date(d + "T12:00:00").toLocaleDateString("nl-NL", { weekday: "long" }));
+const CALL = { go: "Trainen kan", easy: "Kort en rustig", move: "Vandaag niet", done: "Gedaan", rest: "Rust", enough: "Kracht is klaar", train: "Kracht past nu" };
+
+/** Wat kan je lijf vandaag, met één tik voor spierpijn. Dezelfde blokken op Vandaag en op het trainingsscherm. */
+function trainingCard(m, full = false) {
+  const p = m.planned[0], s = m.strength, sore = m.tender.map((k) => m.status.find((x) => x.key === k)), level = Math.max(0, ...sore.map((x) => x.sore));
+  const strength = (!p || p.call === "move" || p.call === "done" || full) && (full || s.call === "train");
+  return `<div class="card train"><div class="head"><h2>Je training</h2>${full ? "" : `<a class="link" href="#/meer/training">Je spieren ›</a>`}</div>
+    ${p ? `<div><b class="call">${CALL[p.call]}</b><div class="sub">${esc(p.event.title)}, ${esc(time(p.event.starts_at))}</div><div>${esc(p.why)}</div></div>${p.to ? `<button class="btn" data-move>Zet op ${esc(weekday(p.to.day))}</button>` : ""}` : ""}
+    ${strength ? `<div><b class="call">${p && s.call === "train" ? "Wel kracht voor" : CALL[s.call]}${s.call === "train" ? `${p ? " " : ": "}${esc(muscleNames(s.muscles))}` : ""}</b><div>${esc(s.why)}</div></div>${s.call === "train" ? `<button class="btn ghost" data-strength>Ik heb dit gedaan</button>` : m.made ? `<button class="link" data-unstrength>Toch niet gedaan</button>` : ""}` : !p ? `<div class="sub">${esc(s.why)}</div>` : ""}
+    ${m.tender.length && !full ? `<div class="field"><span>Spierpijn in je ${esc(muscleNames(m.tender))}?</span><div class="seg" role="group" aria-label="Spierpijn">${[0, 1, 2].map((l) => `<button data-sore="${l}" aria-pressed="${m.said ? Math.min(level, 2) === l : level > 0 && Math.min(level, 2) === l}">${SORE[l]}</button>`).join("")}</div></div>` : ""}</div>`;
+}
+
+/** raw = { workouts, soreness }; data = wat er op het scherm staat en de afspraken bevat. */
+function wireTraining(m, raw, data) {
+  const t = today(), events = data.events;
+  const keep = async (change, undo, save) => {
+    change(); redraw();
+    try { await queue(async () => { if (!DEMO) await save(); }); } catch (e) { console.error(e); undo(); redraw(); toast("Opslaan lukte niet"); }
+  };
+  const sore = (muscles, level) => {
+    const old = raw.soreness, rows = muscles.map((muscle) => ({ day: t, muscle, level }));
+    keep(() => { raw.soreness = old.filter((x) => x.day !== t || !muscles.includes(x.muscle)).concat(rows); }, () => { raw.soreness = old; },
+      () => q(sb.from("muscle_soreness").upsert(rows, { onConflict: "user_id,day,muscle" })));
+  };
+  app.querySelectorAll("[data-sore]").forEach((b) => b.addEventListener("click", () => sore(b.dataset.muscle ? [b.dataset.muscle] : m.tender, +b.dataset.sore)));
+  app.querySelector("[data-move]")?.addEventListener("click", () => {
+    const { event: e, to } = m.planned[0], old = { starts_at: e.starts_at, ends_at: e.ends_at }, next = { starts_at: to.starts_at, ends_at: to.ends_at };
+    keep(() => Object.assign(e, next), () => Object.assign(e, old), () => moveEvent(e, old, next));
+  });
+  app.querySelector("[data-strength]")?.addEventListener("click", () => {
+    const end = new Date(), w = { id: crypto.randomUUID(), sport: "fitness", kind: "training", start_at: new Date(end - 30 * 6e4).toISOString(), end_at: end.toISOString(), duration_min: 30, perceived_effort: 6, muscles: m.strength.muscles, origin: "manual" };
+    keep(() => raw.workouts.push(w), () => { raw.workouts = raw.workouts.filter((x) => x !== w); }, () => q(sb.from("workouts").insert(w)));
+  });
+  app.querySelector("[data-unstrength]")?.addEventListener("click", () => {
+    const old = raw.workouts;
+    keep(() => { raw.workouts = old.filter((x) => x.id !== m.made.id); }, () => { raw.workouts = old; }, () => q(sb.from("workouts").update({ deleted_at: new Date().toISOString() }).eq("id", m.made.id)));
+  });
+}
+
+/** Alleen deze keer. Bij een reeks blijft de rest staan, net als "alleen deze" op je telefoon. */
+async function moveEvent(e, old, next) {
+  if (!e.id.includes(":")) {
+    await q(sb.from("events").update(next).eq("id", e.id));
+    return moveReminder("event_id", e.id, new Date(next.starts_at) - new Date(old.starts_at));
+  }
+  const id = crypto.randomUUID();
+  await q(sb.from("events").insert({ id, series_id: e.series_id, recurrence_id: e.recurrence_id, title: e.title, description: e.description, location_text: e.location_text, kind: e.kind, all_day: false, important: !!e.important, origin: "manual", timezone: "Europe/Amsterdam", ...next }));
+  e.id = id;
+  const [series] = await q(sb.from("recurring_events").select("default_reminder_minutes").eq("id", e.series_id));
+  const at = series?.default_reminder_minutes?.length ? new Date(new Date(next.starts_at) - series.default_reminder_minutes[0] * 6e4) : null;
+  if (at > new Date()) await q(sb.from("reminders").insert({ event_id: id, title: e.title, remind_at: at.toISOString() }));
+}
+
+let figure = null; // één mannetje dat blijft bestaan, ook als het scherm ververst
+async function viewTraining() {
+  await withData("training", async () => { const [training, events] = await Promise.all([load.training(), load.events(8)]); return { training, events }; }, (d) => {
+    const t = today(), m = trainingDay(d.training, d.events, t);
+    const how = (s) => [s.sore ? "Spierpijn" : s.ready ? "Hersteld" : "Herstelt", s.ready ? "" : `weer goed ${s.readyOn <= t ? "vandaag" : weekday(s.readyOn)}`].filter(Boolean).join(", ");
+    const last = (s) => (s.last ? `${s.last === t ? "vandaag" : s.last === addDays(t, -1) ? "gisteren" : dayText(s.last)} getraind` : "lang niet getraind");
+    app.replaceChildren(h(`
+      ${header("Training", "#/meer")}
+      <section class="card"><div id="figure"></div></section>
+      <div class="cols"><div class="card"><h2>Je spieren</h2><div>${[...m.status].sort((a, b) => a.ready - b.ready || b.sore - a.sore).map((s) => `<div class="muscle"><i class="${s.sore ? "sore" : s.ready ? "ready" : "busy"}"></i><div class="grow"><b>${esc(MUSCLES[s.key][0].toUpperCase() + MUSCLES[s.key].slice(1))}</b><div class="sub">${esc(how(s))} · ${esc(last(s))}</div></div><div class="seg" role="group" aria-label="Spierpijn in ${esc(MUSCLES[s.key])}">${SORE.slice(0, 3).map((n, l) => `<button data-muscle="${s.key}" data-sore="${l}" aria-pressed="${Math.min(2, s.sore) === l}">${n}</button>`).join("")}</div></div>`).join("")}</div></div>
+      <div class="stack">${trainingCard(m, true)}</div></div>`));
+    const body = { status: m.status.map((s) => ({ ...s, note: [s.last && last(s), s.sore ? "spierpijn" : ""].filter(Boolean).join(", ") })), call: m.strength.call, legsSoon: m.legsSoon };
+    const spot = document.getElementById("figure");
+    if (figure) { spot.replaceWith(figure.root); figure.update(body); } else { spot.classList.add("wide"); figure = figurePanel(spot, body); }
+    wireTraining(m, d.training, d);
   });
 }
 
@@ -763,13 +957,21 @@ function drawTabs(r) {
   const [top, sub] = r.split("/"), at = (on) => (on ? 'aria-current="page"' : "");
   tabs.hidden = false;
   tabs.replaceChildren(h(`<div class="name">LifeOS</div>` + Object.entries(ROUTES).map(([k, v]) => `<a href="#/${k}" ${v.narrow ? 'class="narrow"' : ""} ${at(k === top)}>${v.icon}${v.label}</a>`).join("")
-    + [["energie", "Energie"], ["boodschappen", "Boodschappen"], ["uiterlijk", "Uiterlijk"]].map(([k, n]) => `<a class="wide" href="#/meer/${k}" ${at(top === "meer" && sub === k)}>${ICONS[k]}${n}</a>`).join("")
+    + [["training", "Training"], ["energie", "Energie"], ["boodschappen", "Boodschappen"], ["kleding", "Kleding"], ["uiterlijk", "Uiterlijk"]].map(([k, n]) => `<a class="wide" href="#/meer/${k}" ${at(top === "meer" && sub === k)}>${ICONS[k]}${n}</a>`).join("")
     + (DEMO ? "" : `<a class="wide" href="#/meer" ${at(r === "meer")} style="margin-top:auto">${ROUTES.meer.icon}Meer</a>`)));
 }
 
 function render(quiet) {
   const r = route(); currentRoute = r;
   const [top, sub] = r.split("/");
+  tabs.hidden = guest;
+  if (guest) {
+    if (quiet !== true) window.scrollTo(0, 0);
+    const both = guestPages.length > 1, page = both ? (sub === "kleding" ? "kleding" : "huis") : guestPages[0];
+    tabs.hidden = !both;
+    if (both) tabs.replaceChildren(h(`<div class="name">LifeOS</div>${[["huis", "boodschappen", "Huis"], ["kleding", "kleding", "Kleding"]].map(([k, to, n]) => `<a href="#/meer/${to}" ${k === page ? 'aria-current="page"' : ""}>${ICONS[to]}${n}</a>`).join("")}`));
+    return page === "huis" ? viewHouse() : viewCloset();
+  }
   drawTabs(r);
   if (quiet !== true) window.scrollTo(0, 0);
   if (top === "meer" && SUB[sub]) return SUB[sub]();
@@ -780,6 +982,12 @@ async function start() {
   if (!DEMO) {
     const { data } = await sb.auth.getSession();
     if (!data.session) return viewLogin();
+    // Wie via een uitnodiging komt, ziet alleen wat er gedeeld is: de spullen voor huis, de kleding of allebei.
+    if (guest || !localStorage.getItem("known")) {
+      const pages = await sharedWithMe(data.session.user.id);
+      if (pages?.length) { guest = true; guestPages = pages; localStorage.setItem("guest", "1"); localStorage.setItem("guest-pages", pages.join(",")); }
+      else if (pages && !guest) localStorage.setItem("known", "1");
+    }
   }
   await loadBook().catch(console.error);
   window.onhashchange = render;

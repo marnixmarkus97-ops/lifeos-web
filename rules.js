@@ -90,7 +90,7 @@ export function occurrences(rows, series, from, to) {
       if (a >= to || (until && a > until)) break;
       const b = s.all_day ? step(a, "DAILY", len.days + Math.floor(len.ms / 864e5)) : new Date(step(a, "DAILY", len.days).getTime() + len.ms);
       if (b < from || replaced.has(s.id + +a)) continue;
-      out.push({ id: s.id + ":" + k, title: s.title, location_text: s.location_text, all_day: s.all_day, starts_at: a.toISOString(), ends_at: b.toISOString() });
+      out.push({ id: s.id + ":" + k, series_id: s.id, recurrence_id: a.toISOString(), kind: s.kind, origin: s.origin, important: s.important, description: s.description, title: s.title, location_text: s.location_text, all_day: s.all_day, starts_at: a.toISOString(), ends_at: b.toISOString() });
     }
   }
   return out.sort((x, y) => new Date(x.starts_at) - new Date(y.starts_at) || y.all_day - x.all_day);
