@@ -5,7 +5,7 @@ import { demoData } from "./demo.js";
 import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isWeekly, KEPT, facts, totalOf, yearAhead } from "./course.js";
 import * as notes from "./notes.js";
 import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
-import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes } from "./home.js";
+import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes, weekSteps } from "./home.js";
 
 const { createClient } = window.supabase; // supabase.js 2.49.1, zelf meegeleverd zodat er geen code van een andere site draait
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -194,6 +194,7 @@ async function viewToday() {
     const buy = shopping?.list ? shopping.items.filter((x) => !x.checked).length : null;
     const e = energyDays(readings).find((x) => x.day === t);
     const date = new Date().toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Amsterdam" }).replace(/\./g, "");
+    const weeks = weekSteps(life.goals, weekBases(life.goals), t), now = weeks.filter((x) => x.open || x.done);
     app.replaceChildren(h(`
       ${homeTabs(0)}
       <div class="hello"><div class="grow"><h1>${greeting()}</h1><div class="sub">${esc(date)} · ${next ? esc(time(next.starts_at) + " " + next.title) : todays.some((x) => !x.all_day) ? "niets meer vandaag" : "een vrije dag"}</div></div>${ring(doneN, total)}</div>
@@ -210,12 +211,14 @@ async function viewToday() {
           </div>
         </div>
         <div class="stack">
+          ${now.length ? `<div class="card"><div class="head"><h2>Voor je doel</h2><a class="link" href="#/vandaag/doelen">Alle doelen ›</a></div>${stepRow(now[0])}</div>` : ""}
           <div class="card"><div class="head"><h2>Vandaag in je agenda</h2><a class="link" href="#/agenda">Week ›</a></div><div>${todays.map(eventRow).join("") || `<div class="empty-note">Geen afspraken.</div>`}</div></div>
           ${e ? `<a class="tile" href="#/meer/energie" style="text-decoration:none"><div class="t">Energie vandaag</div><div class="v">${eur(e.kwh * PRICE_KWH + e.gas * PRICE_GAS, 2)}</div><div class="s">${num(e.kwh)} kWh stroom en ${num(e.gas, 2)} m³ gas</div></a>` : ""}
         </div>
       </div>
     `));
     taskList(document.getElementById("due"), due.slice(0, 3), "Vandaag");
+    wireSteps(now, "today", d);
     // Tikken telt meteen; één schrijfactie tegelijk, zodat snel tikken nooit een oude stand bewaart.
     const set = (x, value, k = t) => {
       if (today() !== t) return render();
@@ -243,6 +246,27 @@ async function saveCount(habit, day, value) {
 /** Je doelen voor het jaar, met de gewoontes die erbij horen. Toevoegen en bijwerken doe je op je telefoon. */
 const dayText = (d) => new Date(d + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "short" }).replace(/\./g, "");
 
+/** Waar elk doel maandag stond, alleen in deze browser. */
+function weekBases(goals) {
+  const monday = mondayOf(today()); let old = {};
+  try { old = JSON.parse(localStorage.getItem("goal_week") || "{}"); } catch { /* onleesbaar: opnieuw beginnen */ }
+  const bases = old.monday === monday ? old.bases : {};
+  goals.forEach((g) => { bases[g.id] ??= +g.current_value; });
+  if (!DEMO) localStorage.setItem("goal_week", JSON.stringify({ monday, bases }));
+  return DEMO ? Object.fromEntries(goals.map((g) => [g.id, g.base ?? +g.current_value])) : bases;
+}
+const stepRow = (s) => `<div class="step"><div class="grow"><div class="sub">${esc(s.g.title)}</div><b>${esc(s.ask)}</b><div class="${s.behind && !s.done ? "err" : "sub"}">${esc(s.more)}</div></div>${s.amount == null ? "" : `<button class="btn ${s.done ? "quiet" : ""}" data-step="${s.g.id}" aria-pressed="${s.done}">${s.done ? "✓ Gedaan" : "Gedaan"}</button>`}</div>`;
+/** Gedaan telt het op bij je doel; nog een tik haalt het er weer af. */
+function wireSteps(steps, key, data) {
+  app.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", async () => {
+    const s = steps.find((x) => x.g.id === b.dataset.step), old = +s.g.current_value, value = s.done ? s.base : Math.max(old, s.base + s.amount), again = rerun;
+    b.disabled = true;
+    try { if (!DEMO) await q(sb.from("goals").update({ current_value: value }).eq("id", s.g.id)); s.g.current_value = value; ["today", "goals", "course"].forEach((k) => cache.drop(k)); cache.set(key, data); }
+    catch (err) { console.error(err); toast("Opslaan lukte niet"); }
+    if (b.isConnected) again(data);
+  }));
+}
+
 /** Al je doelen met een datum op één tijdlijn. Dik is de laatste vier weken; de gekleurde baan is waar het botst. */
 function yearCards(goals, trips, t) {
   if (!goals.length) return "";
@@ -259,9 +283,11 @@ function yearCards(goals, trips, t) {
 async function viewGoals() {
   await withData("goals", async () => { const [life, trips] = await Promise.all([load.life(), load.trips().catch(() => [])]); return { life, trips }; }, (all) => {
     if (document.activeElement?.type === "date") return; // niet onder je handen vandaan verversen
+    const weeks = weekSteps(all.life.goals, weekBases(all.life.goals), today());
     const { life, trips } = all, t = today(), byHabit = new Map(); counts(life).forEach((v, k) => { const id = k.slice(0, -10); if (!byHabit.has(id)) byHabit.set(id, new Map()); byHabit.get(id).set(k.slice(-10), v); });
     app.replaceChildren(h(`
       ${homeTabs(2)}
+      ${weeks.length ? `<div class="card"><h2>Deze week voor je doelen</h2>${weeks.map(stepRow).join("")}</div>` : ""}
       ${yearCards(life.goals, trips, t)}
       <div class="flow">${life.goals.map((g) => {
         const part = +g.target_value > 0 ? Math.min(1, +g.current_value / +g.target_value) : null;
@@ -272,6 +298,7 @@ async function viewGoals() {
           ${steps.length ? `<div>${steps.map((x) => { const s = isWeekly(x) ? inARow(x, { [x.id]: Object.fromEntries(byHabit.get(x.id) || []) }, t) : streakOf(byHabit.get(x.id) || new Map(), x.target_per_period, t), [one, more] = isWeekly(x) ? ["week", "weken"] : ["dag", "dagen"]; return `<div class="row"><div class="grow title">${esc(x.title)}</div><div class="when">${s ? `${s} ${s === 1 ? one : more} op rij` : "nog niet begonnen"}</div></div>`; }).join("")}</div>` : ""}
           ${isFixed(g) ? "" : `<div class="goal-date"><label class="sub" for="d-${g.id}">Klaar op</label><input type="date" id="d-${g.id}" data-goal="${g.id}" min="${t}" value="${hasDate(g) ? esc(g.ends_on) : ""}"></div>`}
         </div></section>`; }).join("") || `<div class="card"><div class="empty-note">Nog geen doelen voor ${yearNow()}. Voeg ze toe op je telefoon.</div></div>`}</div>`));
+    wireSteps(weeks, "goals", all);
     // Leegmaken betekent weer: het hele jaar. Pas opslaan als je klaar bent, want tijdens het typen is een datum nog half.
     app.querySelectorAll("[data-goal]").forEach((i) => {
       i.addEventListener("keydown", (ev) => { if (ev.key === "Enter") i.blur(); });
