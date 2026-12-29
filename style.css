@@ -291,3 +291,7 @@ h1.t2 { font-size: 1.9rem; margin: 6px 4px -10px; }
 .hero .mine { font: 400 1.2rem/1.6 "Iowan Old Style", Palatino, Georgia, serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 .acts { display: flex; flex-wrap: wrap; gap: 10px; } .go:disabled { opacity: .55; cursor: default; }
 .toc .ok { color: var(--p); }
+
+/* Wat een doel deze week vraagt. */
+.step { display: flex; align-items: center; gap: 14px; } .step .grow { flex: 1; min-width: 0; } .step b { font-size: 1.15rem; } .step .err { font-size: 0.875rem; }
+.step .btn { flex: none; } .step .btn.quiet { background: none; color: var(--p); border: 1.5px solid var(--line); }

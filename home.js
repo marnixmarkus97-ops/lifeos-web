@@ -88,3 +88,32 @@ export function clashes(goals, trips, t) {
     from: maxDay(x.start, finalFrom(g)), to: minDay(x.end, g.ends_on), title: `${x.title} valt vlak voor ${g.title}`, advice: "Dan heb je minder tijd in de laatste vier weken. " + (isFixed(g) ? `${g.title} staat vast, dus begin eerder.` : "Begin eerder, of verzet er één.") })));
   return [...piles, ...away].sort((a, b) => cmp(a.from, b.from));
 }
+
+// ---------- van doel naar deze week: gelijk aan WeekStep.kt in de Android-app ----------
+const MONEY = ["euro", "euro's", "eur", "€"];
+export function measured(v, unit) {
+  const n = v % 1 === 0 ? v.toLocaleString("nl-NL") : v.toLocaleString("nl-NL", { minimumFractionDigits: 1, maximumFractionDigits: 1 }), u = (unit || "").trim();
+  if (MONEY.includes(u.toLowerCase())) return "€ " + n;
+  const one = v !== 1 ? u : u.endsWith("ingen") ? u.slice(0, -2) : u.toLowerCase() === "boeken" ? "boek" : u.toLowerCase() === "keren" ? "keer" : u;
+  return `${n} ${one}`.trim();
+}
+/** base is de stand van maandag, zodat het getal niet verspringt terwijl je bezig bent. amount null = deze week hoeft niets. */
+export function weekStep(g, base, t) {
+  const target = +g.target_value, now = +g.current_value;
+  if (!(target > 0) || isFixed(g) || g.ends_on < t || base >= target) return null;
+  const monday = mondayOf(t), start = g.starts_on || monday, left = target - base;
+  const weeks = Math.max(1, Math.ceil((daysBetween(maxDay(monday, start), g.ends_on) + 1) / 7)), pace = left / weeks;
+  const whole = target % 1 === 0 && base % 1 === 0, slow = whole && pace < 1, every = slow ? Math.floor(1 / pace) : 1;
+  const money = MONEY.includes((g.unit || "").trim().toLowerCase());
+  const nice = Math.min(left, slow ? 1 : whole ? (money ? Math.ceil(pace) : Math.round(pace)) : Math.ceil(pace * 10) / 10);
+  const rhythm = `${measured(nice, g.unit)} per ${every === 1 ? "week" : every + " weken"}`, togo = `Nog ${measured(left, g.unit)} in ${weeks === 1 ? "één week" : weeks + " weken"}.`;
+  const step = (amount, ask, more, behind = 0) => { const done = amount != null && now >= base + amount - 1e-6; return { g, amount, base, ask, more, behind, done, open: amount != null && !done }; };
+  if (start > t) return step(null, rhythm, `Begint ${new Date(start + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "short" }).replace(".", "")}.`);
+  const total = daysBetween(start, g.ends_on) + 1, perWeek = target / Math.max(1, total / 7), line = (target * Math.max(0, daysBetween(start, monday))) / total;
+  const behind = slow && line - base < 1 ? 0 : Math.max(0, Math.trunc((line - base) / perWeek)); // bij één per paar weken pas achter als er een hele mist
+  const mood = behind === 1 ? " Je loopt ongeveer een week achter." : behind > 1 ? ` Je loopt ongeveer ${behind} weken achter.` : base - line >= perWeek ? " Je ligt voor." : "";
+  if (slow && !behind && weeks % every !== 0) return step(null, "Deze week hoeft niets", `${rhythm} is genoeg. ${togo}`);
+  return step(nice, `Deze week: ${measured(nice, g.unit)}`, togo + mood, behind);
+}
+export const weekSteps = (goals, bases, t) => goals.map((g) => weekStep(g, Math.min(bases[g.id] ?? +g.current_value, +g.current_value), t)).filter(Boolean)
+  .sort((a, b) => a.done || a.amount == null ? (b.open ? 1 : cmp(a.g.ends_on, b.g.ends_on)) : !b.open ? -1 : b.behind - a.behind || cmp(a.g.ends_on, b.g.ends_on));
