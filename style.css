@@ -231,3 +231,63 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .goal-date { display: flex; align-items: center; gap: 10px; }
 .goal-date input { font: inherit; font-size: 0.875rem; color: var(--ink); background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; min-height: 40px; }
 @media (min-width: 900px) { .line-row { grid-template-columns: 190px 1fr; align-items: center; gap: 14px; } .line-row:not(.heads) > div:first-child .sub { display: block; } }
+
+/* Jouw leven: hier lees je, dus boekletter, rust en ruimte. */
+.serif { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif", serif; font-weight: 700; letter-spacing: -0.015em; line-height: 1.14; text-transform: none; color: inherit; }
+h2.serif { font-size: 1.35rem; }
+.kicker { font-size: 0.74rem; font-weight: 650; letter-spacing: 0.05em; color: var(--p); }
+.hero .kicker { color: color-mix(in srgb, currentColor 85%, transparent); }
+.hello { display: flex; align-items: center; gap: 16px; margin: 0 4px; } .hello .grow { flex: 1; min-width: 0; } .hello h1 { margin: 0; font-size: 1.8rem; }
+.wide-page { display: flex; flex-direction: column; gap: 18px; }
+.life { display: grid; gap: 14px; }
+.life a { color: inherit; text-decoration: none; }
+.hero.chapter, .hero.task { color: var(--hero-ink); padding: clamp(24px, 5vw, 40px); display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.hero p { margin: 0; font-size: 1.08rem; }
+.t1 { font-size: clamp(2.2rem, 6.4vw, 3.4rem); } h2.t2 { font-size: 1.6rem; margin: 18px 4px 0; } .t3 { font-size: clamp(1.4rem, 3.6vw, 1.9rem); line-height: 1.25; }
+.go { font: inherit; font-weight: 650; border: 0; border-radius: 999px; padding: 13px 22px; background: var(--hero-ink); color: var(--p); cursor: pointer; }
+.go.plain { background: none; color: inherit; border: 1.5px solid currentColor; }
+.hero .go:focus-visible { outline-color: currentColor; }
+.standing { justify-content: space-between; }
+.total { display: flex; align-items: flex-end; gap: 14px; } .total .serif { font-size: 4rem; line-height: 0.95; } .total b { font-size: 1.05rem; }
+.six { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 22px; }
+.nm { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 0.92rem; } .nm span { min-width: 0; }
+.nm.big { margin: 0; } .nm.big h2 { font-size: 1.35rem; } .nm.big b { font-size: 1.9rem; }
+
+.life .meter, .areas .meter { height: 6px; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.meter i { animation: grow .7s ease-out; } @keyframes grow { from { width: 0; } }
+.read { display: flex; flex-direction: column; gap: 22px; width: 100%; max-width: 760px; margin: 14px auto 0; }
+.read h1 { font-size: clamp(2.5rem, 7.5vw, 4.2rem); margin: 10px 0 14px; } .read .lead { font: italic 1.3rem/1.5 "Iowan Old Style", Palatino, Georgia, serif; color: var(--ink-2); margin: 0; }
+.read .body { font: 400 1.2rem/1.72 "Iowan Old Style", Palatino, Georgia, serif; margin: 0; }
+.read .card h2 { font-size: 1.35rem; }
+.points { display: grid; gap: 18px; } .points > div { border-left: 3px solid var(--p); padding-left: 16px; font-size: 1.05rem; }
+.giant { margin: 10px 4px 0; } .giant span { font-size: clamp(6rem, 22vw, 11rem); line-height: 0.9; } .giant p { color: var(--ink-2); font-size: 1.1rem; margin: 10px 0 0; }
+.areas, .pair { display: grid; gap: 14px; }
+.year { display: grid; gap: 22px; margin: 0 4px; } .year .serif { font-size: 2.8rem; color: var(--p); }
+.toc { padding: 6px; gap: 0; margin-top: 10px; }
+.toc button { display: flex; align-items: center; gap: 14px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 14px; padding: 13px 14px; cursor: pointer; width: 100%; }
+.toc button .serif { width: 26px; color: var(--ink-2); flex: none; } .toc .grow { flex: 1; } .toc small { color: var(--ink-2); white-space: nowrap; }
+.toc button:disabled { color: var(--ink-2); cursor: default; } .toc button:not(:disabled):hover { background: var(--card-2); }
+.toc button[aria-current] { background: var(--p-box); color: var(--p-on-box); font-weight: 650; } .toc button[aria-current] :is(.serif, small) { color: inherit; }
+@media (min-width: 700px) { .pair { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 900px) {
+  .life { grid-template-columns: 1.25fr 1fr; } .hero.chapter { min-height: 380px; justify-content: flex-end; }
+  .areas { grid-template-columns: 1fr 1fr; align-items: start; } .year { grid-template-columns: repeat(3, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .meter i { animation: none; } }
+
+/* Uitleg achter een getal, en opschrijven bij je opdracht. */
+.six a, a.total, a.giant, .year a, a.open, a.line { color: inherit; text-decoration: none; }
+.six a, .year a, a.line { border-radius: 10px; } .six a:hover b, a.total:hover, a.giant:hover span, .year a:hover b, a.line:hover { color: var(--p); }
+a.open:hover { outline: 2px solid color-mix(in srgb, var(--p) 45%, transparent); }
+a.giant { display: block; } .why { margin: 0 4px; } .why .body { font: 400 1.2rem/1.6 "Iowan Old Style", Palatino, Georgia, serif; margin: 6px 0 0; }
+h1.t2 { font-size: 1.9rem; margin: 6px 4px -10px; }
+.line .nm { margin-bottom: 5px; font-size: 1rem; } .line .nm .sub { text-align: right; }
+.dots { display: flex; gap: 8px; } .dots i { width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.dots .yes { background: var(--p); } .dots .no { background: none; border: 2px solid color-mix(in srgb, var(--ink-2) 65%, transparent); }
+.hero a.go { text-decoration: none; }
+.hero textarea, .hero input { width: 100%; font: inherit; font-size: 1.05rem; line-height: 1.5; color: inherit; background: color-mix(in srgb, currentColor 9%, transparent); border: 1.5px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: 16px; padding: 14px; resize: vertical; }
+.hero textarea:focus-visible, .hero input:focus-visible, .hero summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.hero label, .hero summary { font-weight: 600; } .hero summary { cursor: pointer; } .hero details { width: 100%; } .hero form { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 12px; }
+.hero .mine { font: 400 1.2rem/1.6 "Iowan Old Style", Palatino, Georgia, serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.acts { display: flex; flex-wrap: wrap; gap: 10px; } .go:disabled { opacity: .55; cursor: default; }
+.toc .ok { color: var(--p); }
