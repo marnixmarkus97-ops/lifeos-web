@@ -242,6 +242,7 @@ h2.serif { font-size: 1.35rem; }
 .life { display: grid; gap: 14px; }
 .life a { color: inherit; text-decoration: none; }
 .hero.chapter, .hero.task { color: var(--hero-ink); padding: clamp(24px, 5vw, 40px); display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.chapter-done { gap: 4px; } .chapter-done .ok { color: var(--p); } .chapter-done .sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .chapter-done .sub[hidden] { display: none; }
 .hero p { margin: 0; font-size: 1.08rem; }
 .t1 { font-size: clamp(2.2rem, 6.4vw, 3.4rem); } h2.t2 { font-size: 1.6rem; margin: 18px 4px 0; } .t3 { font-size: clamp(1.4rem, 3.6vw, 1.9rem); line-height: 1.25; }
 .go { font: inherit; font-weight: 650; border: 0; border-radius: 999px; padding: 13px 22px; background: var(--hero-ink); color: var(--p); cursor: pointer; }
@@ -270,7 +271,7 @@ h2.serif { font-size: 1.35rem; }
 .toc button[aria-current] { background: var(--p-box); color: var(--p-on-box); font-weight: 650; } .toc button[aria-current] :is(.serif, small) { color: inherit; }
 @media (min-width: 700px) { .pair { grid-template-columns: 1fr 1fr; } }
 @media (min-width: 900px) {
-  .life { grid-template-columns: 1.25fr 1fr; } .hero.chapter { min-height: 380px; justify-content: flex-end; }
+  .life:not(.ready) { grid-template-columns: 1.25fr 1fr; } .ready .six { grid-template-columns: repeat(3, 1fr); } .hero.chapter { min-height: 380px; justify-content: flex-end; }
   .areas { grid-template-columns: 1fr 1fr; align-items: start; } .year { grid-template-columns: repeat(3, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .meter i { animation: none; } }

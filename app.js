@@ -2,7 +2,7 @@
 // Het dagboek blijft op je telefoon: dat is versleuteld en wordt hier nooit geladen.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
-import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isMonthly, isWeekly, joinAnswers, KEPT, facts, splitAnswers, totalOf, yearAhead } from "./course.js";
+import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isMonthly, isWeekly, joinAnswers, KEPT, mineOf, facts, splitAnswers, totalOf, yearAhead } from "./course.js";
 import * as notes from "./notes.js";
 import { catOf, monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes, weekSteps } from "./home.js";
@@ -281,10 +281,11 @@ async function viewToday() {
     const e = energyDays(readings).find((x) => x.day === t);
     const date = new Date().toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Amsterdam" }).replace(/\./g, "");
     const weeks = weekSteps(life.goals, weekBases(life.goals), t), now = weeks.filter((x) => x.open || x.done);
+    const chapter = d.course && book ? courseState({ ...d.course, logs: life.logs }) : null;
     app.replaceChildren(h(`
       ${homeTabs(0)}
       <div class="hello"><div class="grow"><h1>${greeting()}</h1><div class="sub">${esc(date)} · ${next ? esc(time(next.starts_at) + " " + next.title) : todays.some((x) => !x.all_day) ? "niets meer vandaag" : "een vrije dag"}</div></div>${ring(doneN, total)}</div>
-      ${d.course && book ? courseTop(courseState({ ...d.course, logs: life.logs })) : ""}
+      ${chapter ? courseTop(chapter) : ""}
       <div class="cols">
         <div class="stack">
           <div class="card"><div class="head"><h2>Eerst dit, dan ben je vrij</h2><a class="link" href="#/taken">${due.length > 3 ? `Alle ${due.length} taken` : "Alle taken"} ›</a></div><div id="due"></div></div>
@@ -304,6 +305,7 @@ async function viewToday() {
         </div>
       </div>
     `));
+    if (chapter) showMine(app, chapter).catch((err) => console.error(err)); // lukt lezen niet, dan blijft het vlak gewoon klein
     taskList(document.getElementById("due"), due.slice(0, 3), "Vandaag");
     if (move) wireTraining(move, d.training, d);
     wireSteps(now, "today", d);
@@ -567,11 +569,16 @@ const chapterLabel = (p) => `Hoofdstuk ${p.index + 1}${p.round > 1 ? ` · ronde 
 const meter = (p) => `<div class="meter"><i style="width:${p ?? 0}%"></i></div>`;
 const showPct = (p) => (p == null ? "–" : p + "%");
 
-/** Groot bovenaan Vandaag: het hoofdstuk en waar je staat. */
+/** Groot bovenaan Vandaag: het hoofdstuk en waar je staat. Is het gedaan, dan is het klein, met wat jij schreef. */
+async function showMine(root, s) {
+  const box = root.querySelector("[data-mine]"), l = s.written.get(today()); if (!box || !l?.note) return;
+  const key = DEMO ? demoKey : await notes.loadKey(), text = key ? mineOf(book.chapters[s.place.index].fill, await notes.open(key, l.log_date, l.note)) : "";
+  if (text) { box.textContent = text; box.hidden = false; }
+}
 function courseTop(s) {
   const ch = book.chapters[s.place.index];
-  return `<div class="life">
-    <a class="hero chapter" href="#/leven"><div class="kicker">${esc(chapterLabel(s.place))}</div><div class="serif t1">${esc(ch.title)}</div><p>${esc(ch.lead)}</p><span class="go">${s.done ? "✓ Gedaan vandaag" : "Lees je hoofdstuk"}</span></a>
+  return `<div class="life ${s.done ? "ready" : ""}">
+    ${s.done ? `<a class="card chapter-done" href="#/leven"><b><span class="ok" aria-label="Gedaan">✓</span> ${esc(ch.title)}</b><div class="sub" data-mine hidden></div></a>` : `<a class="hero chapter" href="#/leven"><div class="kicker">${esc(chapterLabel(s.place))}</div><div class="serif t1">${esc(ch.title)}</div><p>${esc(ch.lead)}</p><span class="go">Lees je hoofdstuk</span></a>`}
     <div class="card standing">
       <a class="total" href="#/leven/stand"><span class="serif">${showPct(s.total)}</span><div><b>${s.day1 ? `Dag ${s.day1} van je nieuwe begin` : "Zover ben je"}</b><div class="sub">${s.did ?? `${s.list.filter((a) => a.percent != null).length} van ${s.list.length} kanten gemeten`}</div></div></a>
       <div class="six">${s.list.map((a) => `<a href="#/leven/stand/${a.name}"><div class="nm"><span>${esc(a.name)}</span><b>${showPct(a.percent)}</b></div>${meter(a.percent)}</a>`).join("")}</div>

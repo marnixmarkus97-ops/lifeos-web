@@ -337,3 +337,5 @@ export function splitAnswers(fill, text) {
   if (starts.find((x) => x >= 0) !== 0) return null;
   return fill.map((f, i) => (starts[i] < 0 ? "" : full.slice(starts[i] + f.ask.length + 3, starts.slice(i + 1).find((x) => x >= 0) ?? full.length).trim()));
 }
+/** Alleen wat jij schreef, zonder de vragen, voor het kleine vlak op Vandaag. */
+export const mineOf = (fill, text) => (splitAnswers(fill, text || "") ?? [text]).map((a) => a.trim().replace(/\s+/g, " ")).filter(Boolean).join(" · ");
