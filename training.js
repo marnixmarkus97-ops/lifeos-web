@@ -27,6 +27,34 @@ const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00Z") - new Date(
 export const redness = (load, days) => (load < 30 || (days > 0 && days >= restDays(load)) ? 0 : Math.min(1, .25 + load / 450) * (1 - days / (restDays(load) + 1)));
 const later = (a, b) => (!a || (b && b > a) ? b : a);
 
+/**
+ * Een meting die per ongeluk liep. Geldt alleen voor metingen van horloge of telefoon; wat je zelf invoert telt altijd. Gelijk aan Muscles.kt.
+ * Korter dan 5 minuten is nooit een training. Fietsen onder 1 km en hardlopen onder een halve kilometer ook niet.
+ * Zonder afstand kan het een hometrainer of loopband zijn: dan telt het vanaf 10 minuten. Zwemmen, kracht en teamsport hebben geen afstand nodig.
+ */
+export function isMisfire({ sport, duration_min, distance_m, origin }) {
+  if (origin === "manual") return false;
+  const min = duration_min || 0, least = { cycling: 1000, running: 500 }[sport], far = +distance_m || 0;
+  return min < 5 || (!!least && (far > 0 ? far < least : min < 10));
+}
+
+/** Je lijf in één regel. Gelijk aan Muscles.kt. */
+export function bodyLine(status) {
+  const sore = status.filter((s) => s.sore).map((s) => s.key), busy = status.filter((s) => !s.sore && !s.ready).map((s) => s.key);
+  return [sore.length && `Spierpijn: ${muscleNames(sore)}.`, busy.length && `Herstelt nog: ${muscleNames(busy)}.`].filter(Boolean).join(" ") || "Al je spieren zijn hersteld.";
+}
+/** Hoe zwaar je een training vond, in één woord. Gelijk aan Muscles.kt. */
+export const effortWord = (rpe) => (rpe <= 3 ? "Licht" : rpe <= 6 ? "Gemiddeld" : rpe <= 8 ? "Zwaar" : "Heel zwaar");
+/** Haalt vaktaal uit de naam van een training: "Rustig lopen (30 min, RPE 4-5)" wordt "Rustig lopen (30 min)". Gelijk aan Muscles.kt. */
+export const plainTitle = (t) => t.replace(/,?\s*\bRPE\s*\d+(\s*[-–]\s*\d+)?,?/gi, "").replaceAll("( ", "(").replace(/\s*\(\s*\)/g, "").trim();
+/** Zwaarder of lichter dan normaal: deze week tegen het gemiddelde van de vier weken ervoor. null = te weinig om iets te zeggen. */
+export function loadRatio(done, today) {
+  const monday = addDays(today, -((new Date(today + "T12:00:00Z").getUTCDay() + 6) % 7));
+  const week = (i) => { const a = addDays(monday, -7 * i), b = addDays(a, 7); return done.filter((w) => w.day >= a && w.day < b).reduce((n, w) => n + (w.minutes || 0) * (w.rpe || 0), 0); };
+  const usual = (week(1) + week(2) + week(3) + week(4)) / 4;
+  return usual < 150 ? null : week(0) / usual;
+}
+
 /** Per spiergroep: wanneer getraind, waarmee, hoe pijnlijk en vanaf welke dag hij weer kan. workouts: {day, sport, minutes, rpe, muscles}; soreness: {day, muscle, level}. */
 export function muscleStatus(workouts, soreness, today) {
   return Object.keys(MUSCLES).map((key) => {

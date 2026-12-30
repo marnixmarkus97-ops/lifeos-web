@@ -294,15 +294,20 @@ export function createFigure(canvas, start = {}) {
     if (next.view) { [yaw, tilt] = next.view; state.spin = false; }
     wake();
   }
+  /** Opzij draait, omhoog en omlaag kantelt. */
+  const turn = (x, y) => { yaw -= x * .011; tilt = clamp(tilt + y * .006, -.15, 1.1); state.spin = false; wake(); };
+  // Begin je op het mannetje zelf, dan blijft de pagina staan; ernaast kun je er gewoon langs scrollen.
+  const hold = (e) => { const r = canvas.getBoundingClientRect(), t = e.touches[0]; if (e.touches.length === 1 && e.cancelable && Math.abs(t.clientX - r.left - r.width / 2) < Math.min(110, r.width * .25)) e.preventDefault(); };
+  canvas.addEventListener("touchstart", hold, { passive: false });
   let from = null;
-  const down = (e) => { from = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); }, drag = (e) => { if (!from) return; yaw -= (e.clientX - from[0]) * .011; tilt = clamp(tilt + (e.clientY - from[1]) * .006, -.15, 1.1); from = [e.clientX, e.clientY]; state.spin = false; wake(); }, up = () => { from = null; };
+  const down = (e) => { from = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); }, drag = (e) => { if (!from) return; turn(e.clientX - from[0], e.clientY - from[1]); from = [e.clientX, e.clientY]; }, up = () => { from = null; };
   canvas.style.touchAction = "pan-y"; canvas.addEventListener("pointerdown", down); canvas.addEventListener("pointermove", drag); canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
   const eyeOn = new IntersectionObserver(([x]) => { seen = x.isIntersecting; wake(); }), size = new ResizeObserver(wake), quiet = () => { if (calm.matches) set({ playing: false }); };
   const lost = (e) => { e.preventDefault(); cancelAnimationFrame(raf); raf = 0; }, back = () => { build(); wake(); };
   canvas.addEventListener("webglcontextlost", lost); canvas.addEventListener("webglcontextrestored", back); document.addEventListener("visibilitychange", wake); calm.addEventListener("change", quiet);
   build(); eyeOn.observe(canvas); size.observe(canvas); set({ move: state.move, ...start });
   return {
-    set, get playing() { return state.playing; }, get yaw() { return yaw; },
+    set, turn, get playing() { return state.playing; }, get yaw() { return yaw; },
     /** Voor schermbeelden en tests: zet de beweging stil op een moment. */
     freeze(t, y, h) { state.playing = false; state.frozen = false; clock = t; if (y != null) yaw = y; if (h != null) tilt = h; paint(); },
     destroy() { gone = true; cancelAnimationFrame(raf); eyeOn.disconnect(); size.disconnect(); document.removeEventListener("visibilitychange", wake); calm.removeEventListener("change", quiet); gl.getExtension("WEBGL_lose_context")?.loseContext(); },

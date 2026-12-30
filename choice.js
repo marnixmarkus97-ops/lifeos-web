@@ -50,7 +50,7 @@ export function session(kind, minutes, x) {
   const muscles = strengthMuscles(x);
   if (kind === "gym") return `Doe ${minutes >= 60 ? "3 of 4" : "2 of 3"} keer 8 tot 12: ${list(muscles.map((m) => EXERCISE[m]))}.`;
   const moves = muscles.slice(0, minutes <= 5 ? 3 : 4), warm = minutes <= 5 ? 1 : 2, rounds = Math.min(5, Math.max(1, Math.floor((minutes - warm) / Math.max(1, moves.length))));
-  return `${warm} min warm worden, dan ${rounds} ${rounds === 1 ? "ronde" : "rondes"}: ${list(moves.map((m) => AT_HOME[m]))}. Steeds 40 seconden werk, 20 seconden rust.${minutes <= KEEP ? " Dit houdt je op peil, maar vervangt geen hele training." : ""}`;
+  return `${warm} min warm worden, dan ${rounds} ${rounds === 1 ? "ronde" : "rondes"}: ${list(moves.map((m) => AT_HOME[m]))}. Steeds 40 seconden werk, 20 rust.${minutes <= KEEP ? " Dit houdt je op peil, meer niet." : ""}`;
 }
 
 /** Past dit vandaag? go = ja, easy = rustig aan, warn = liever niet; jij beslist. */
@@ -99,11 +99,11 @@ function place(e, from, events) {
 }
 
 /**
- * Wat er in de agenda verandert als je dit kiest. choice: { kind, minutes, day, start?, withWho? }.
+ * Wat er in de agenda verandert als je dit kiest. choice: { kind, minutes, day, start?, withWho?, from? }. from: deze training verzet je.
  * open: de dag staat vast maar de tijd volgt nog. already: het staat er al. event + id: nieuw (id null) of deze bestaande afspraak aanpassen. remove: een eerdere keuze die vervalt. moves: wat meeschuift.
  */
-export function plan({ kind, minutes, day, start = null, withWho = "", open = false }, x) {
-  const on = (e) => dayOf(e.starts_at) === day, before = x.events.filter((e) => on(e) && chosen(e) && !withWho), rest = kind === "rest", whole = rest || open;
+export function plan({ kind, minutes, day, start = null, withWho = "", open = false, from = null }, x) {
+  const on = (e) => dayOf(e.starts_at) === day, before = x.events.filter((e) => on(e) && chosen(e) && !withWho && e !== from), rest = kind === "rest", whole = rest || open;
   const there = x.events.find((e) => on(e) && !rest && kindOf(e) === kind && !movable(e) && !chosen(e));
   // Een keuze waarvoor een geplande training naar voren kwam: die training zelf gaat terug, tenzij je dezelfde sport houdt.
   const back = before.filter((e) => original(e) && (there || kindOf(e) !== kind)).map((e) => ({ ...e, ...original(e), of: e }));
@@ -111,8 +111,8 @@ export function plan({ kind, minutes, day, start = null, withWho = "", open = fa
     .map(({ event: e, to }) => (e.of ? { event: e.of, to: { ...original(e.of), ...to } } : { event: e, to }));
   if (there) return { already: there, id: null, event: null, remove: before.filter((e) => !original(e)), moves: done([], x.events.filter((e) => !before.includes(e))) };
   // Dezelfde sport die al gepland stond haal je hiermee naar voren, zodat hij niet dubbel komt.
-  const same = CARDIO.includes(kind) && !before.some((e) => kindOf(e) === kind) ? x.events.filter((e) => movable(e) && kindOf(e) === kind && dayOf(e.starts_at) >= x.today).sort((a, b) => on(b) - on(a) || (a.starts_at < b.starts_at ? -1 : 1))[0] : null;
-  const free = before.filter((e) => !back.some((o) => o.of === e)), target = same || free.find((e) => kindOf(e) === kind) || free[0] || null, others = [...x.events.filter((e) => e !== target && !before.includes(e)), ...back];
+  const same = from ? (movable(from) ? from : null) : CARDIO.includes(kind) && !before.some((e) => kindOf(e) === kind) ? x.events.filter((e) => movable(e) && kindOf(e) === kind && dayOf(e.starts_at) >= x.today).sort((a, b) => on(b) - on(a) || (a.starts_at < b.starts_at ? -1 : 1))[0] : null;
+  const free = before.filter((e) => !back.some((o) => o.of === e)), target = from || same || free.find((e) => kindOf(e) === kind) || free[0] || null, others = [...x.events.filter((e) => e !== target && !before.includes(e)), ...back];
   const shifts = (e) => !!e.of || movable(e), shift = !(kind === "home" && minutes <= KEEP), busy = shift ? others.filter((e) => !(on(e) && shifts(e))) : others;
   const keep = !start && same && on(same) && new Date(same.starts_at) > x.now ? new Date(same.starts_at) : null;
   const a = whole ? new Date(`${day}T00:00:00`) : start || keep || slotToday(minutes, busy, x.now), b = whole ? a : new Date(+a + minutes * 6e4);
@@ -131,6 +131,37 @@ export function plan({ kind, minutes, day, start = null, withWho = "", open = fa
   return { already: null, id: target?.id ?? null, target, event, remove: free.filter((e) => e !== target), moves: done(moves, now()) };
 }
 
+/** Hoe het er op die dag voor staat, als alles wat ervoor gepland is ook echt doorgaat. */
+export function onDay(x, d) {
+  if (d === x.today) return x;
+  const first = x.events.filter((e) => sporty(e) && kindOf(e) !== "rest" && dayOf(e.starts_at) >= x.today && dayOf(e.starts_at) < d)
+    .map((e) => ({ day: dayOf(e.starts_at), sport: KINDS[kindOf(e)].sport, minutes: minutesOf(e), rpe: 6, muscles: null })).filter((w) => !x.done.some((y) => y.day === w.day && y.sport === w.sport));
+  const done = [...x.done, ...first];
+  return { ...x, done, status: muscleStatus(done, x.soreness, d), sleepMin: null, today: d, now: new Date(`${d}T08:00:00`) };
+}
+/** Eerste gat op die dag: door de week na je werk, in het weekend overdag, met een half uur lucht eromheen en klaar om half tien. */
+function freeAt(d, minutes, x) {
+  const q = 15 * 6e4, air = 30 * 6e4, first = new Date(`${d}T${weekend(d) ? "10:00" : "17:30"}:00`), last = +new Date(`${d}T21:30:00`) - minutes * 6e4;
+  for (let a = Math.max(+first, d === x.today ? Math.ceil(+x.now / q) * q : 0); a <= last; a += q) if (!x.events.some((e) => overlaps(e, new Date(a - air), new Date(a + minutes * 6e4 + air)))) return new Date(a);
+  return null;
+}
+/** Wanneer past een training het best? Eerst een dag zonder andere sport waarop je hersteld bent, dan rustig aan, en nooit op een dag dat rust beter is. */
+export function suggest(minutes, x, kind = null) {
+  for (const round of [0, 1, 2]) for (let i = 0; i < 7; i++) {
+    const day = addDays(x.today, i), y = onDay(x, day);
+    if (round < 2 && sportOn(x, day).length) continue;
+    const best = advise(minutes, y), k = kind || best, len = Math.max(minutes, KINDS[k].min), f = fit(k, y).fit;
+    if (best === "rest" || f === "warn" || (!round && f !== "go")) continue;
+    const start = freeAt(day, len, x); if (start) return { kind: k, minutes: len, day, start };
+  }
+  const day = addDays(x.today, 1), k = kind || "home";
+  return { kind: k, minutes: Math.max(minutes, KINDS[k].min), day, start: new Date(`${day}T18:00:00`) };
+}
+/** Welke andere sport er die dag al staat. */
+export const alsoOn = (day, x, except = null) => sportOn(x, day).find((e) => e !== except) || null;
+/** Wat er op dat moment al staat, zodat je niets dubbel plant. */
+export const clash = (start, minutes, x, except = null) => x.events.find((e) => e !== except && overlaps(e, start, new Date(+start + minutes * 6e4))) || null;
+
 /** Toch niet: waar de geplande training weer heen gaat, of null als de keuze gewoon weg kan. */
 export function undo(e, x) {
   const o = original(e);
@@ -141,3 +172,12 @@ export function undo(e, x) {
 export const weekAhead = (x) => x.events.filter((e) => sporty(e) && dayOf(e.starts_at) >= x.today && dayOf(e.starts_at) < addDays(x.today, 7)).sort((a, b) => (a.starts_at < b.starts_at ? -1 : 1));
 export const planToday = (x) => { const l = x.events.filter((e) => sporty(e) && dayOf(e.starts_at) === x.today); return l.find(chosen) || l[0] || null; };
 export { minutesOf, clock };
+/** Eén voorstel voor vandaag. why is alleen gevuld als rust beter is; wat je zelf koos of vaststaat, gaat altijd voor. */
+export function lead(x, minutes = 30) {
+  const now = planToday(x), planned = now && kindOf(now);
+  if (now && (!movable(now) || x.done.some((w) => w.day === x.today && w.sport === KINDS[planned].sport))) return { kind: planned, now, why: null };
+  const best = advise(now ? minutesOf(now) : minutes, x), f = planned && fit(planned, x), bad = f?.fit === "warn";
+  if (best !== "rest" && !bad) return { kind: planned || best, now, why: null };
+  return { kind: "rest", now, why: x.done.some((w) => w.day === x.today && w.minutes >= 20) ? "Je hebt vandaag al getraind. De rest van de dag is herstel."
+    : x.sleepMin && x.sleepMin < 360 ? "Je sliep minder dan zes uur. Slaap eerst bij." : bad ? `${f.why} Rust helpt nu meer dan trainen.` : "Je lijf herstelt nog. Een wandeling is genoeg." };
+}

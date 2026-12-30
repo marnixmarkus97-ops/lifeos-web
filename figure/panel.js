@@ -44,5 +44,5 @@ export function figurePanel(root, body, { move = null } = {}) {
   root.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => fig?.set({ view: [+b.dataset.view, .08] }); });
   play.onclick = () => { playing = !playing; fig?.set({ playing }); draw(); };
   fig?.set({ heat: heatNow(), playing, fit: body.fit }); draw();
-  return { update(next) { body = next; fig?.set({ heat: heatNow(), fit: body.fit }); draw(); }, destroy() { fig?.destroy(); }, get move() { return at; }, get root() { return root; }, figure: fig };
+  return { /** Terug naar je spieren. */ home() { if (at) { at = null; fig?.set({ move: "walk", heat: heatNow() }); draw(); } }, update(next) { body = next; fig?.set({ heat: heatNow(), fit: body.fit }); draw(); }, destroy() { fig?.destroy(); }, get move() { return at; }, get root() { return root; }, figure: fig };
 }

@@ -379,3 +379,9 @@ dialog.task .answer { display: flex; flex-direction: column; align-items: stretc
 .deeper details { border-top: 1px solid var(--line); } .deeper summary { cursor: pointer; font-weight: 600; padding: 14px 0; } .deeper p { margin: 0 0 16px; font: 400 1.12rem/1.6 "Iowan Old Style", Palatino, Georgia, serif; }
 .deeper .btn { text-decoration: none; background: none; color: var(--p); border: 1.5px solid var(--line); }
 .hero .fill { width: 100%; display: flex; flex-direction: column; gap: 6px; } .hero textarea::placeholder { color: inherit; opacity: .72; }
+.row + .row.to-training, .to-training + .row { border-top: 1px solid var(--line); } a.row.to-training { color: inherit; text-decoration: none; } a.row.to-training .when { color: var(--p); font-weight: 600; } a.ev { color: inherit; text-decoration: none; }
+.choose .meet input { flex: 1 1 130px; min-width: 0; } .choose .meet label { flex: 1 1 130px; display: flex; align-items: center; gap: 8px; }
+/* Sport: het mannetje met twee regels; de rest zit achter een tik. */
+.fold summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; padding: 14px 0; } .fold summary::-webkit-details-marker { display: none; } .fold summary::after { content: "+"; font-size: 1.3rem; line-height: 1; color: var(--ink-2); } .fold[open] summary::after { content: "–"; }
+.fold + .fold { border-top: 1px solid var(--line); } .fold > :last-child { margin-bottom: 12px; } .fig.brief :is(.fig-tabs, .fig-text, .fig-views) { display: none; } .fig.brief .fig-stage { background: none; } .fig.brief canvas { height: 300px; }
+.narrow-page { max-width: 640px; } .choose > .link { justify-self: start; min-height: 44px; }

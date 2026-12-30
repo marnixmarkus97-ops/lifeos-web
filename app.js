@@ -7,13 +7,14 @@ import * as notes from "./notes.js";
 import { catOf, monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes, weekSteps } from "./home.js";
 import { openMenu, openTask, wireMenu, effortLabel } from "./taskmenu.js";
-import { MUSCLES, SORE, muscleNames, trainingDay } from "./training.js";
+import { MUSCLES, SORE, bodyLine, effortWord, isMisfire, loadRatio, muscleNames, plainTitle, trainingDay } from "./training.js";
 import { closetPage } from "./closet.js";
 import { coachPage } from "./coach.js";
 import { housePart } from "./house.js";
 import { figurePanel } from "./figure/panel.js";
 import { fitness } from "./figure/fit.js";
 import { chooseCard } from "./choose.js";
+import { kindOf } from "./choice.js";
 import { START as REWARDS_FROM, rewards, rewardsHtml } from "./rewards.js";
 
 const { createClient } = window.supabase; // supabase.js 2.49.1, zelf meegeleverd zodat er geen code van een andere site draait
@@ -63,7 +64,7 @@ const load = {
       .in("status", ["open", "in_progress", "waiting"]).order("due_at", { ascending: true, nullsFirst: false }).limit(200));
   },
   async events(days = 14, start = today()) {
-    if (DEMO) return demoData.events;
+    if (DEMO) return demoData.events.map((e) => ({ ...e, title: plainTitle(e.title) }));
     const from = new Date(start + "T00:00:00");
     const to = new Date(from); to.setDate(to.getDate() + days);
     const cols = "id,series_id,recurrence_id,is_cancelled,title,description,starts_at,ends_at,all_day,location_text,kind,origin,important";
@@ -74,7 +75,7 @@ const load = {
       q(sb.from("recurring_events").select("id,title,description,location_text,kind,origin,important,all_day,dtstart,duration,rrule,until_at").is("deleted_at", null).lt("dtstart", to.toISOString())),
     ]);
     const rows = [...new Map([...inRange, ...moved].map((r) => [r.id, r])).values()];
-    return occurrences(rows, series, from, to);
+    return occurrences(rows, series, from, to).map((e) => ({ ...e, title: plainTitle(e.title) }));
   },
   async money() {
     if (DEMO) return demoData.money;
@@ -117,11 +118,11 @@ const load = {
   async training() {
     if (DEMO) return demoData.training;
     const [workouts, soreness, sleep] = await Promise.all([
-      q(sb.from("workouts").select("id,start_at,duration_min,sport,kind,perceived_effort,muscles,origin").is("deleted_at", null).gte("start_at", new Date(addDays(today(), -56) + "T00:00:00").toISOString())),
+      q(sb.from("workouts").select("id,start_at,duration_min,distance_m,sport,kind,perceived_effort,muscles,origin").is("deleted_at", null).gte("start_at", new Date(addDays(today(), -56) + "T00:00:00").toISOString())),
       q(sb.from("muscle_soreness").select("day,muscle,level").gte("day", addDays(today(), -10))),
       q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", new Date(today() + "T00:00:00").toISOString())).catch(() => []),
     ]);
-    return { workouts, soreness, sleep };
+    return { workouts: workouts.filter((w) => !isMisfire(w)), soreness, sleep };
   },
   /** Alles waar je punten mee haalt, vanaf het begin. Per duizend, want meer geeft de server niet in één keer. */
   async rewards() {
@@ -129,14 +130,14 @@ const load = {
     const from = new Date(REWARDS_FROM + "T00:00:00").toISOString(), money = addDays(REWARDS_FROM, -28);
     const all = async (make) => { const out = []; for (let i = 0; ; i += 1000) { const l = await q(make().range(i, i + 999)); out.push(...l); if (l.length < 1000) return out; } };
     const [workouts, tasks, logs, nights, tx] = await Promise.all([
-      all(() => sb.from("workouts").select("start_at,duration_min,sport,kind").is("deleted_at", null).gte("start_at", from).order("start_at").order("id")),
+      all(() => sb.from("workouts").select("start_at,duration_min,distance_m,origin,sport,kind").is("deleted_at", null).gte("start_at", from).order("start_at").order("id")),
       all(() => sb.from("tasks").select("completed_at").is("deleted_at", null).is("parent_task_id", null).eq("status", "done").gte("completed_at", from).order("completed_at").order("id")),
       all(() => sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", REWARDS_FROM).gt("value", 0).order("log_date").order("habit_id")),
       all(() => sb.from("sleep_records").select("end_at,duration_min").gte("end_at", from).order("end_at").order("id")),
       all(() => sb.from("transactions").select("booked_on,amount,category,purpose").gte("booked_on", money).order("booked_on").order("id")),
     ]);
     const day = (iso) => dayKey(new Date(iso));
-    return { today: today(), workouts: workouts.filter((w) => w.kind !== "everyday" && w.sport !== "walking").map((w) => ({ day: day(w.start_at), sport: w.sport, minutes: w.duration_min || 0 })), tasks: tasks.map((t) => day(t.completed_at)),
+    return { today: today(), workouts: workouts.filter((w) => w.kind !== "everyday" && w.sport !== "walking" && !isMisfire(w)).map((w) => ({ day: day(w.start_at), sport: w.sport, minutes: w.duration_min || 0 })), tasks: tasks.map((t) => day(t.completed_at)),
       promises: logs.map((l) => ({ id: l.habit_id, day: l.log_date })), nights: nights.map((n) => ({ day: day(n.end_at), minutes: n.duration_min || 0 })), money: tx.map((t) => ({ day: t.booked_on, amount: +t.amount, category: catOf(t) })) };
   },
   async shopping() {
@@ -182,6 +183,7 @@ const ROUTES = {
 };
 const ICONS = {
   prestaties: svg('<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5a3.5 3.5 0 0 0 3.7 4M16 6h3.5a3.5 3.5 0 0 1-3.7 4M12 13v4M8.5 20h7M12 17c-1.500 0-2.500 1-2.500 3h5c0-2-1-3-2.500-3z"/>'),
+  sport: svg('<circle cx="12" cy="5" r="2.200"/><path d="M12 8v6M7 10.500l5-1.500 5 1.500M12 14l-3 6M12 14l3 6"/>'),
   training: svg('<path d="M3 12h2M19 12h2M7 7v10M17 7v10M7 12h10"/>'),
   energie: svg('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'), boodschappen: svg('<path d="M3.5 5h2.2l2 10h9.6l2-7H6.4"/><circle cx="9.5" cy="19" r="1.2"/><circle cx="16" cy="19" r="1.2"/>'),
   kleding: svg('<path d="M12 8.5V7.6a2.1 2.1 0 1 0-2.1-2.1M12 8.5l8.3 6.2a1.3 1.3 0 0 1-.8 2.3h-15a1.3 1.3 0 0 1-.8-2.3z"/>'),
@@ -189,7 +191,7 @@ const ICONS = {
   uiterlijk: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/>'),
 };
 const SUB = {
-  coach: () => coachPage({ sb, demo: DEMO, app, h, esc, header, here: () => route() === "meer/coach" }), training: viewTraining, prestaties: viewRewards, energie: viewEnergy, boodschappen: viewShopping, kleding: viewCloset, uiterlijk: viewLook };
+  coach: () => coachPage({ sb, demo: DEMO, app, h, esc, header, here: () => route() === "meer/coach" }), training: viewTraining, sport: viewSport, prestaties: viewRewards, energie: viewEnergy, boodschappen: viewShopping, kleding: viewCloset, uiterlijk: viewLook };
 
 // Wie alleen meekijkt in de kast van een ander heeft zelf geen gegevens: die ziet alleen de kledingpagina.
 let guest = DEMO ? new URLSearchParams(location.search).get("demo") === "mama" : localStorage.getItem("guest") === "1";
@@ -405,7 +407,9 @@ async function viewGoals() {
 const tile = (t, v, s, href, alert = false) =>
   `<a class="tile" href="${href}" style="text-decoration:none"><div class="t">${esc(t)}</div><div class="v">${esc(v)}</div><div class="s ${alert ? "alert" : ""}">${esc(s)}</div></a>`;
 
-const eventRow = (e) => `<div class="row"><span class="dot" aria-hidden="true"></span><div class="grow"><div class="title">${esc(e.title)}</div>${e.location_text ? `<div class="sub">${esc(e.location_text)}</div>` : ""}</div><div class="when">${e.all_day ? "hele dag" : esc(time(e.starts_at) + "–" + time(e.ends_at))}</div></div>`;
+/** Een training van vandaag brengt je meteen naar Training, om te beginnen. */
+const eventRow = (e) => `<${sportToday(e) ? `a class="row to-training" href="#/meer/training"` : `div class="row"`}><span class="dot" aria-hidden="true"></span><div class="grow"><div class="title">${esc(e.title)}</div>${e.location_text ? `<div class="sub">${esc(e.location_text)}</div>` : ""}</div><div class="when">${sportToday(e) ? `${e.all_day ? "" : esc(time(e.starts_at)) + " · "}Begin ›` : e.all_day ? "hele dag" : esc(time(e.starts_at) + "–" + time(e.ends_at))}</div></${sportToday(e) ? "a" : "div"}>`;
+const sportToday = (e) => dayKey(e.starts_at) === today() && (e.all_day || new Date(e.ends_at) > new Date()) && !["rest", null].includes(kindOf(e));
 
 function dueLabel(x) {
   if (!x.due_at) return "";
@@ -524,7 +528,7 @@ async function loadCourse() {
     opt(q(sb.from("journal_moods").select("mood_date,mood,energy,stress,satisfaction").gte("mood_date", addDays(t, -14)))),
     opt(q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", since(14)))),
     opt(q(sb.from("health_metrics").select("start_at,value").eq("metric", "steps").eq("aggregation", "day_total").gte("start_at", since(14)).order("start_at"))),
-    opt(q(sb.from("workouts").select("start_at,duration_min,distance_m,sport,kind").is("deleted_at", null).gte("start_at", since(62)))),
+    opt(q(sb.from("workouts").select("start_at,duration_min,distance_m,origin,sport,kind").is("deleted_at", null).gte("start_at", since(62)))),
     opt(load.money()),
   ]);
   const mine = habits.find((x) => x.title === COURSE_HABIT);
@@ -532,7 +536,7 @@ async function loadCourse() {
     q(sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", addDays(t, -91)).order("log_date", { ascending: false }).limit(1000)),
     mine ? q(sb.from("habit_logs").select("log_date,value,note").eq("habit_id", mine.id).order("log_date", { ascending: false }).limit(1000)) : [],
   ]);
-  return { written, habits, goals, tasks, done, moods, sleep, steps, workouts, money, logs };
+  return { written, habits, goals, tasks, done, moods, sleep, steps, workouts: workouts?.filter((w) => !isMisfire(w)), money, logs };
 }
 
 /** Alles wat de schermen nodig hebben, uit de ruwe rijen. */
@@ -733,7 +737,7 @@ async function viewAgenda() {
       <div></div>${days.map((d) => `<div class="dayhead ${d === t ? "now" : ""}">${esc(name(d, { weekday: "short" }))}<b>${+d.slice(8)}</b></div>`).join("")}
       <div></div>${days.map((d) => `<div class="all">${events.filter((e) => e.all_day && onDay(e, d)).map((e) => `<div class="ev" title="${esc(e.title)}"><b>${esc(e.title)}</b></div>`).join("")}</div>`).join("")}
       <div class="hours">${Array.from({ length: rows - 1 }, (_, i) => `<span style="top:${(i + 1) * 44}px">${first + i + 1}:00</span>`).join("")}</div>
-      ${days.map((d, i) => `<div class="col">${d === t && nowMin >= first * 60 && nowMin <= last * 60 ? `<div class="nowline" style="top:${y(nowMin)}px"></div>` : ""}${layout(timed[i]).map((x) => `<div class="ev" title="${esc(`${time(x.e.starts_at)}–${time(x.e.ends_at)} ${x.e.title}${x.e.location_text ? ", " + x.e.location_text : ""}`)}" style="top:${y(x.a) + 1}px;height:${Math.max(24, y(x.b) - y(x.a) - 2)}px;left:calc(${(x.col / x.cols) * 100}% + 2px);width:calc(${100 / x.cols}% - 4px)"><b>${esc(x.e.title)}</b>${x.b - x.a >= 45 ? esc(time(x.e.starts_at)) : ""}</div>`).join("")}</div>`).join("")}
+      ${days.map((d, i) => `<div class="col">${d === t && nowMin >= first * 60 && nowMin <= last * 60 ? `<div class="nowline" style="top:${y(nowMin)}px"></div>` : ""}${layout(timed[i]).map((x) => `<${sportToday(x.e) ? `a href="#/meer/training"` : "div"} class="ev" title="${esc(`${time(x.e.starts_at)}–${time(x.e.ends_at)} ${x.e.title}${x.e.location_text ? ", " + x.e.location_text : ""}`)}" style="top:${y(x.a) + 1}px;height:${Math.max(24, y(x.b) - y(x.a) - 2)}px;left:calc(${(x.col / x.cols) * 100}% + 2px);width:calc(${100 / x.cols}% - 4px)"><b>${esc(x.e.title)}</b>${x.b - x.a >= 45 ? esc(time(x.e.starts_at)) : ""}</${sportToday(x.e) ? "a" : "div"}>`).join("")}</div>`).join("")}
     </div>`;
     const list = () => days.filter((d) => events.some((e) => onDay(e, d))).map((d) => `<div class="label">${d === t ? "Vandaag" : esc(name(d, { weekday: "long", day: "numeric", month: "long" }))}</div><div class="card"><div>${events.filter((e) => onDay(e, d)).map((e) => eventRow(e)).join("")}</div></div>`).join("") || `<div class="card"><div class="empty-note">Niets deze week. Ruimte genoeg.</div></div>`;
     app.replaceChildren(h(`
@@ -775,7 +779,8 @@ function viewMore() {
     ${header("Meer")}
     <div class="grid">
       ${tile("Coach", "Overleggen", "over je dag, doelen en geld", "#/meer/coach")}
-      ${tile("Training", "Wat kan vandaag", "herstel en kracht", "#/meer/training")}
+      ${tile("Training", "Wat ga je doen", "één voorstel voor vandaag", "#/meer/training")}
+      ${tile("Sport", "Hoe gaat het", "je week, je spieren en je herstel", "#/meer/sport")}
       ${tile("Prestaties", "Je punten", "wat je haalde en wat eraan komt", "#/meer/prestaties")}
       ${tile("Energie", "Stroom en gas", "per dag, met kosten", "#/meer/energie")}
       ${tile("Boodschappen", "Lijst", "toevoegen en afvinken", "#/meer/boodschappen")}
@@ -857,7 +862,7 @@ async function viewShopping() {
 const weekday = (d) => (d === addDays(today(), 1) ? "morgen" : new Date(d + "T12:00:00").toLocaleDateString("nl-NL", { weekday: "long" }));
 const CALL = { go: "Trainen kan", easy: "Kort en rustig", move: "Vandaag niet", done: "Gedaan", rest: "Rust", enough: "Kracht is klaar", train: "Kracht past nu" };
 
-/** Wat kan je lijf vandaag, met één tik voor spierpijn. Na je antwoord is die vraag weg; wijzigen kan per spier op het trainingsscherm. Zelf kiezen doe je op het trainingsscherm. */
+/** Wat kan je lijf vandaag, met één tik voor spierpijn. Na je antwoord is die vraag weg; wijzigen kan per spier bij Sport. Zelf kiezen doe je op het trainingsscherm. */
 function trainingCard(m) {
   const p = m.planned[0], s = m.strength, sore = m.tender.map((k) => m.status.find((x) => x.key === k)), level = Math.max(0, ...sore.map((x) => x.sore));
   const strength = (!p || p.call === "move" || p.call === "done") && s.call === "train";
@@ -915,22 +920,43 @@ async function moveEvent(e, old, next) {
   if (at > new Date()) await q(sb.from("reminders").insert({ event_id: id, title: e.title, remind_at: at.toISOString() }));
 }
 
-let figure = null; // één mannetje dat blijft bestaan, ook als het scherm ververst
+const loadSport = async () => { const [training, events] = await Promise.all([load.training(), load.events(14)]); return { training, events }; };
+/** Alleen wat je vandaag gaat doen. Hoe het met je lijf en je sport gaat staat bij Sport. */
 async function viewTraining() {
-  await withData("training", async () => { const [training, events] = await Promise.all([load.training(), load.events(14)]); return { training, events }; }, (d) => {
+  await withData("training", loadSport, (d) => {
     const t = today(), m = trainingDay(d.training, d.events, t);
-    const how = (s) => [s.sore ? "Spierpijn" : s.ready ? "Hersteld" : "Herstelt", s.ready ? "" : `weer goed ${s.readyOn <= t ? "vandaag" : weekday(s.readyOn)}`].filter(Boolean).join(", ");
     let tools = null; // komt van wireTraining, zodat bewaren en terugdraaien overal gelijk gaat
     const card = chooseCard(m, d, t, { weekday, keep: (...a) => tools.keep(...a), redraw, create: (e) => tools.create(e), move: (...a) => tools.move(...a), drop: (e) => tools.drop(e), log: (w) => tools.log(w) });
+    app.replaceChildren(h(`${header("Training", "#/meer")}<div class="narrow-page">${card.html}</div>`));
+    wireTraining(m, d.training, d, (t) => { tools = t; }); card.wire(app);
+  });
+}
+
+const SPORT_NAME = { fitness: "Kracht", running: "Hardlopen", swimming: "Zwemmen", cycling: "Fietsen", hockey: "Hockey", yoga: "Yoga", football: "Voetbal", tennis: "Tennis" };
+let figure = null; // één mannetje dat blijft bestaan, ook als het scherm ververst
+let sportOpen = { fold: "", moves: false };
+/** Alleen kijken: het mannetje, je lijf in één regel en je week in één regel. Iets kiezen of plannen doe je bij Training. */
+async function viewSport() {
+  await withData("training", loadSport, (d) => {
+    const t = today(), m = trainingDay(d.training, d.events, t), monday = mondayOf(t), week = m.done.filter((w) => w.day >= monday);
+    const how = (s) => [s.sore ? "Spierpijn" : s.ready ? "Hersteld" : "Herstelt", s.ready ? "" : `weer goed ${s.readyOn <= t ? "vandaag" : weekday(s.readyOn)}`].filter(Boolean).join(", ");
+    const rows = d.training.workouts.filter((w) => w.kind !== "everyday" && w.sport !== "walking").sort((a, b) => (a.start_at < b.start_at ? 1 : -1)), ratio = loadRatio(m.done, t);
+    const fold = (key, title, inside) => `<details class="fold" data-fold="${key}" ${sportOpen.fold === key ? "open" : ""}><summary>${title}</summary><div>${inside}</div></details>`;
     const last = (s) => (s.last ? `${s.last === t ? "vandaag" : s.last === addDays(t, -1) ? "gisteren" : dayText(s.last)} getraind` : "lang niet getraind");
     app.replaceChildren(h(`
-      ${header("Training", "#/meer")}
-      <div class="cols even">${card.html}<section class="card"><div id="figure"></div></section></div>
-      <div class="card"><h2>Je spieren</h2><div class="muscles">${[...m.status].sort((a, b) => a.ready - b.ready || b.sore - a.sore).map((s) => `<div class="muscle"><i class="${s.sore ? "sore" : s.ready ? "ready" : "busy"}"></i><div class="grow"><b>${esc(MUSCLES[s.key][0].toUpperCase() + MUSCLES[s.key].slice(1))}</b><div class="sub">${esc(how(s))} · ${esc(last(s))}</div></div><div class="seg" role="group" aria-label="Spierpijn in ${esc(MUSCLES[s.key])}">${SORE.slice(0, 3).map((n, l) => `<button data-muscle="${s.key}" data-sore="${l}" aria-pressed="${Math.min(2, s.sore) === l}">${n}</button>`).join("")}</div></div>`).join("")}</div></div>`));
+      ${header("Sport", "#/meer")}<div class="narrow-page stack">
+      <section class="card"><div id="figure"></div><button class="link" data-moves aria-expanded="${sportOpen.moves}">${sportOpen.moves ? "Oefeningen sluiten" : "Oefeningen bekijken"}</button>
+        <div>${esc(bodyLine(m.status))}</div><div class="sub">${week.length ? `Deze week ${week.length} ${week.length === 1 ? "training" : "trainingen"}, ${num(week.reduce((n, w) => n + (w.minutes || 0), 0), 0)} minuten.` : "Deze week nog niet getraind."}</div></section>
+      <div class="card">${fold("spieren", "Je spieren", `<div class="muscles">${[...m.status].sort((a, b) => a.ready - b.ready || b.sore - a.sore).map((s) => `<div class="muscle"><i class="${s.sore ? "sore" : s.ready ? "ready" : "busy"}"></i><div class="grow"><b>${esc(MUSCLES[s.key][0].toUpperCase() + MUSCLES[s.key].slice(1))}</b><div class="sub">${esc(how(s))} · ${esc(last(s))}</div></div><div class="seg" role="group" aria-label="Spierpijn in ${esc(MUSCLES[s.key])}">${SORE.slice(0, 3).map((n, l) => `<button data-muscle="${s.key}" data-sore="${l}" aria-pressed="${Math.min(2, s.sore) === l}">${n}</button>`).join("")}</div></div>`).join("")}</div>`)}
+      ${fold("lijst", "Alle trainingen", rows.length ? rows.map((w) => `<div class="row"><div class="grow"><div class="title">${esc(SPORT_NAME[w.sport] || "Sport")}</div><div class="sub">${esc([dayText(dayKey(w.start_at)), w.duration_min && `${w.duration_min} min`, +w.distance_m > 0 && `${num(w.distance_m / 1000, 1)} km`].filter(Boolean).join(", "))}</div></div><div class="when">${w.perceived_effort ? effortWord(w.perceived_effort) : ""}</div></div>`).join("") : `<div class="sub">Nog geen trainingen.</div>`)}
+      ${fold("zwaar", "Hoe zwaar was je week?", `<div class="${ratio > 1.5 ? "err" : "sub"}">${ratio === null ? "Nog te weinig om te vergelijken. Vul na je training in hoe zwaar hij was, dan zie je hier of je meer of minder doet dan normaal." : ratio > 1.5 ? "Flink zwaarder dan normaal. Neem genoeg rust." : ratio > 1.2 ? "Iets zwaarder dan normaal." : ratio < 0.8 ? "Lichter dan normaal." : "Ongeveer zoals normaal."}</div>`)}</div></div>`));
+    app.querySelectorAll(".fold").forEach((f) => f.addEventListener("toggle", () => { if (f.open) { sportOpen.fold = f.dataset.fold; app.querySelectorAll(".fold").forEach((o) => { if (o !== f) o.open = false; }); } else if (sportOpen.fold === f.dataset.fold) sportOpen.fold = ""; }));
     const body = { status: m.status.map((s) => ({ ...s, note: [s.sore ? `${["", "beetje", "flinke", "veel"][s.sore]} spierpijn` : "", s.last && last(s)].filter(Boolean).join(", ") })), call: m.strength.call, legsSoon: m.legsSoon, fit: fitness(m.done.map((w) => ({ date: w.day, minutes: w.minutes, effort: w.rpe })), t) };
     const spot = document.getElementById("figure");
     if (figure) { spot.replaceWith(figure.root); figure.update(body); } else figure = figurePanel(spot, body);
-    wireTraining(m, d.training, d, (t) => { tools = t; }); card.wire(app);
+    figure.root.classList.toggle("brief", !sportOpen.moves);
+    app.querySelector("[data-moves]").addEventListener("click", () => { sportOpen.moves = !sportOpen.moves; if (!sportOpen.moves) figure.home(); redraw(); });
+    wireTraining(m, d.training, d);
   });
 }
 
@@ -1010,7 +1036,7 @@ function drawTabs(r) {
   const [top, sub] = r.split("/"), at = (on) => (on ? 'aria-current="page"' : "");
   tabs.hidden = false;
   tabs.replaceChildren(h(`<div class="name">LifeOS</div>` + Object.entries(ROUTES).map(([k, v]) => `<a href="#/${k}" ${v.narrow ? 'class="narrow"' : ""} ${at(k === top)}>${v.icon}${v.label}</a>`).join("")
-    + [["coach", "Coach"], ["training", "Training"], ["prestaties", "Prestaties"], ["energie", "Energie"], ["boodschappen", "Boodschappen"], ["kleding", "Kleding"], ["uiterlijk", "Uiterlijk"]].map(([k, n]) => `<a class="wide" href="#/meer/${k}" ${at(top === "meer" && sub === k)}>${ICONS[k]}${n}</a>`).join("")
+    + [["coach", "Coach"], ["training", "Training"], ["sport", "Sport"], ["prestaties", "Prestaties"], ["energie", "Energie"], ["boodschappen", "Boodschappen"], ["kleding", "Kleding"], ["uiterlijk", "Uiterlijk"]].map(([k, n]) => `<a class="wide" href="#/meer/${k}" ${at(top === "meer" && sub === k)}>${ICONS[k]}${n}</a>`).join("")
     + (DEMO ? "" : `<a class="wide" href="#/meer" ${at(r === "meer")} style="margin-top:auto">${ROUTES.meer.icon}Meer</a>`)));
 }
 
