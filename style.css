@@ -374,3 +374,8 @@ dialog.task .answer { display: flex; flex-direction: column; align-items: stretc
 .coach .ask-bar { display: flex; gap: 8px; align-items: flex-end; }
 .coach .ask-bar textarea { flex: 1; min-height: 50px; max-height: 160px; resize: none; field-sizing: content; padding: 13px 18px; border-radius: 25px; border: 1px solid var(--line); background: var(--card-2); color: var(--ink); font: inherit; }
 .coach .ask-bar .btn { min-height: 50px; width: auto; }
+
+/* Verdieping bij een hoofdstuk en de vakjes van de opdracht. */
+.deeper details { border-top: 1px solid var(--line); } .deeper summary { cursor: pointer; font-weight: 600; padding: 14px 0; } .deeper p { margin: 0 0 16px; font: 400 1.12rem/1.6 "Iowan Old Style", Palatino, Georgia, serif; }
+.deeper .btn { text-decoration: none; background: none; color: var(--p); border: 1.5px solid var(--line); }
+.hero .fill { width: 100%; display: flex; flex-direction: column; gap: 6px; } .hero textarea::placeholder { color: inherit; opacity: .72; }

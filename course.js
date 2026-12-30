@@ -326,3 +326,14 @@ export function detailOf(name, list, f, habits, counts, goals, today, dayKey) {
   const scores = goals.map((g) => goalScore(g, f, habits, counts, today, dayKey)), n = scores.filter((x) => x.part != null).length;
   return detail(n === 1 ? `Eén doel telt mee, dus dat is ook je stand: ${per}.` : `Het gemiddelde van je ${n} doelen is ${per}.`, ...goalBlocks(scores, today));
 }
+
+/** De vakjes van de opdracht als één tekst, en terug. Zelfde vorm als Answers.kt op je telefoon; verander ze samen. */
+export const joinAnswers = (fill, answers) => fill.map((f, i) => [f.ask, (answers[i] || "").trim()]).filter(([, a]) => a).map(([q, a]) => `${q}\n${a}`).join("\n\n");
+export function splitAnswers(fill, text) {
+  if (!fill?.length) return null;
+  if (!text.trim()) return fill.map(() => "");
+  const full = "\n\n" + text.trim(); let from = 0;
+  const starts = fill.map((f) => { const at = full.indexOf(`\n\n${f.ask}\n`, from); if (at >= 0) from = at + 1; return at; });
+  if (starts.find((x) => x >= 0) !== 0) return null;
+  return fill.map((f, i) => (starts[i] < 0 ? "" : full.slice(starts[i] + f.ask.length + 3, starts.slice(i + 1).find((x) => x >= 0) ?? full.length).trim()));
+}

@@ -2,7 +2,7 @@
 // Het dagboek blijft op je telefoon: dat is versleuteld en wordt hier nooit geladen.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
-import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isMonthly, isWeekly, KEPT, facts, totalOf, yearAhead } from "./course.js";
+import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isMonthly, isWeekly, joinAnswers, KEPT, facts, splitAnswers, totalOf, yearAhead } from "./course.js";
 import * as notes from "./notes.js";
 import { catOf, monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes, weekSteps } from "./home.js";
@@ -575,13 +575,22 @@ function courseTop(s) {
 }
 
 /** Opschrijven wat je deed en afvinken. Lezen en schrijven kan pas als deze browser je code kent. */
-function doingHtml(s) {
+function doingHtml(s, ch) {
   const e = s.entry, edit = s.key && !e.locked && (!e.text || s.editing);
+  const parts = splitAnswers(ch.fill, e.text);
   return `${s.done ? `<p>Gedaan. Morgen staat het volgende hoofdstuk klaar.</p>` : ""}
-    ${edit ? `<label for="note">Wat heb je gedaan om het te halen?</label><textarea id="note" rows="4" maxlength="4000">${esc(e.text)}</textarea>` : e.text ? `<p class="mine">${esc(e.text)}</p>` : e.locked ? `<p>${s.key ? "Wat je schreef is met een andere sleutel gemaakt en hier niet te lezen." : "Je schreef hier iets bij."}</p>` : ""}
+    ${edit ? (parts ? ch.fill.map((f, i) => `<div class="fill"><label for="note${i}">${esc(f.ask)}</label><textarea id="note${i}" class="note" rows="2" maxlength="1200" placeholder="Bijv. ${esc(f.hint)}">${esc(parts[i])}</textarea></div>`).join("") : `<div class="fill"><label for="note">Wat heb je gedaan?</label><textarea id="note" class="note" rows="4" maxlength="4000">${esc(e.text)}</textarea></div>`) : e.text ? `<p class="mine">${esc(e.text)}</p>` : e.locked ? `<p>${s.key ? "Wat je schreef is met een andere sleutel gemaakt en hier niet te lezen." : "Je schreef hier iets bij."}</p>` : ""}
     ${s.key ? "" : `<details><summary>${e.locked ? "Lezen wat je schreef" : "Opschrijven wat je deed"}</summary><form id="unlock"><label for="code">Vul één keer de code van je telefoon in. Die staat in LifeOS bij Leven, Hoofdstukken, helemaal onderaan.</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="go plain">Openen</button></form></details>`}
     <div class="acts">${s.done ? `${edit ? `<button class="go" data-save="1">Bewaar</button>` : e.text ? `<button class="go plain" id="edit">Aanpassen</button>` : ""}<button class="go plain" id="undo">Toch niet gedaan</button>`
       : `<button class="go" data-save="1">Ik heb het gedaan</button>${edit ? `<button class="go plain" data-save="0">Bewaar, ik ben nog bezig</button>` : s.key && e.text ? `<button class="go plain" id="edit">Aanpassen</button>` : ""}`}</div>`;
+}
+
+/** Voor wie meer wil weten: vragen die openklappen, en het onderzoek of een video erbij. */
+function moreHtml(ch) {
+  if (!ch.more) return "";
+  const link = (url, words, name) => `<a class="btn quiet" target="_blank" rel="noopener noreferrer" href="${url}${encodeURIComponent(words)}">${name} ↗</a>`;
+  return `<section class="card deeper"><h2 class="serif">Hoe zit het echt?</h2>${ch.more.map((m) => `<details><summary>${esc(m.q)}</summary><p>${esc(m.a)}</p></details>`).join("")}
+    <div class="acts">${link("https://www.youtube.com/results?search_query=", ch.who.replaceAll(" en ", " ") + " psychology talk", "Zoek een video")}${link("https://scholar.google.com/scholar?q=", ch.source.split(";")[0], "Het onderzoek")}<a class="btn quiet" href="#/meer/coach">Vraag het de coach</a></div></section>`;
 }
 
 function readerHtml(i, place, s) {
@@ -596,8 +605,10 @@ function readerHtml(i, place, s) {
     <h2 class="serif t2">Zo leef je het</h2>
     <div class="points">${[["Dit hoort erbij", ch.duty], ["De vrijheid die het geeft", ch.freedom], ["De lol ervan", ch.fun]].map(([k, v]) => `<div><div class="kicker">${k}</div>${esc(v)}</div>`).join("")}</div>
     <section class="hero task"><div class="kicker">${now ? "Jouw opdracht vandaag" : "De opdracht"}</div><div class="serif t3">${esc(ch.action)}</div>
-      ${now ? doingHtml(s) : `${+s.written.get(day)?.value > 0 ? `<p>✓ Gedaan op ${esc(new Date(day + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "long" }))}</p>` : ""}${s.texts.get(day) ? `<div class="kicker">Wat jij deed</div><p class="mine">${esc(s.texts.get(day))}</p>` : ""}`}
-    </section></article>`;
+      ${ch.dare ? `<div class="kicker">Durf je meer?</div><p>${esc(ch.dare)}</p>` : ""}
+      ${now ? doingHtml(s, ch) : `${+s.written.get(day)?.value > 0 ? `<p>✓ Gedaan op ${esc(new Date(day + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "long" }))}</p>` : ""}${s.texts.get(day) ? `<div class="kicker">Wat jij deed</div><p class="mine">${esc(s.texts.get(day))}</p>` : ""}`}
+    </section>
+    ${moreHtml(ch)}</article>`;
 }
 
 function standHtml(s) {
@@ -640,7 +651,7 @@ async function withNotes(s) {
 let demoKey = null;
 
 async function viewLife(sub, quiet = false) {
-  const typed = () => { const n = document.getElementById("note"), c = document.getElementById("code"); return (n && n.value !== n.defaultValue) || c?.value; };
+  const typed = () => { const c = document.getElementById("code"); return [...document.querySelectorAll(".note")].some((n) => n.value !== n.defaultValue) || c?.value; };
   if (quiet && typed()) return; // niet onder je handen vandaan verversen
   courseTab = ["stand", "hoofdstukken"].includes(sub) ? sub : "vandaag"; if (!quiet) pastChapter = null;
   const at = route(), name = decodeURIComponent(at.split("/")[2] || ""); let turn = 0;
@@ -658,7 +669,7 @@ async function viewLife(sub, quiet = false) {
       app.querySelectorAll("[data-ch]").forEach((b) => b.addEventListener("click", () => { if (+b.dataset.ch === s.place.index) location.hash = "#/leven"; else { pastChapter = +b.dataset.ch; draw(); scrollTo(0, 0); } }));
       document.getElementById("back")?.addEventListener("click", () => { pastChapter = null; draw(); });
       const due = document.getElementById("due"); if (due) taskList(due, s.f.due.slice(0, 5));
-      document.getElementById("edit")?.addEventListener("click", () => { s.editing = true; draw(); document.getElementById("note").focus(); });
+      document.getElementById("edit")?.addEventListener("click", () => { s.editing = true; draw(); app.querySelector(".note").focus(); });
       document.getElementById("unlock")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const raw16 = await notes.readCode(document.getElementById("code").value);
@@ -667,9 +678,10 @@ async function viewLife(sub, quiet = false) {
         try { if (DEMO) demoKey = key; else await notes.saveKey(key); document.getElementById("code").value = ""; again(); } catch (e) { console.error(e); toast("Bewaren lukte niet in deze browser"); }
       });
       const save = async (on, withText) => {
-        const n = document.getElementById("note"), text = n && withText && n.value.trim() !== s.entry.text ? n.value : undefined;
+        const n = [...app.querySelectorAll(".note")], fill = book.chapters[s.place.index].fill, now = n.length > 1 ? joinAnswers(fill, n.map((x) => x.value)) : n[0]?.value.trim();
+        const text = n.length && withText && now !== s.entry.text ? now : undefined;
         const buttons = app.querySelectorAll(".acts button"); buttons.forEach((b) => { b.disabled = true; });
-        try { await saveCourse(s, on, text); n?.remove(); again(); } // mislukt het, dan blijft je tekst staan
+        try { await saveCourse(s, on, text); n.forEach((x) => x.remove()); again(); } // mislukt het, dan blijft je tekst staan
         catch (e) { console.error(e); buttons.forEach((b) => { b.disabled = false; }); toast("Opslaan lukte niet"); }
       };
       app.querySelectorAll("[data-save]").forEach((b) => b.addEventListener("click", () => save(b.dataset.save === "1", true)));
