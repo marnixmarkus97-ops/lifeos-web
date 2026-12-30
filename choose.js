@@ -8,7 +8,7 @@ const say = (k) => KINDS[k].say || KINDS[k].name.toLowerCase();
 const SHARED = ["swimming", "running", "cycling", "hockey"];
 let ui = { day: "", minutes: null, ask: null, note: "", form: null, more: false };
 
-/** tools: { weekday, keep(change, undo, save), create(event), move(e, old, next), drop(e), log(workout), unlog(id), redraw } */
+/** tools: { weekday, keep(change, undo, save), create(event), move(e, old, next), drop(e), log(workout), unlog(id), train(minutes, view), redraw } */
 export function chooseCard(m, data, today, tools) {
   if (ui.day !== today) ui = { day: today, minutes: null, ask: null, note: "", form: null, more: false };
   const x = { status: m.status, done: m.done, soreness: data.training.soreness, sleepMin: m.sleepMin, events: data.events, today, now: new Date() };
@@ -38,15 +38,15 @@ export function chooseCard(m, data, today, tools) {
       <button class="btn" data-keep>Opslaan</button><button class="link" data-close>Sluiten</button></div>`;
   const html = form || adding ? `<div class="card train choose">${form || adding}</div>` : `<div class="card train choose"><h2>Vandaag</h2>
     ${tip.why || !now ? `<div><b class="call">${rest ? "Neem rust" : esc(KINDS[tip.kind].name)}</b>${rest ? "" : `<div class="sub">${minutes} min</div>`}<div>${esc(tipWhy)}</div>${planned}</div>
-      ${!rest ? `<button class="btn" data-begin>Begin nu</button><button class="btn ghost" data-plan>Plan in</button>` : now ? `<button class="btn" data-go="rest">Vandaag rust</button>` : `<button class="btn" data-plan>Plan de volgende in</button>`}` : `<div><b class="call">${esc(now.title)}</b><div class="sub">${now.all_day ? "Vandaag" : busy && !over ? `Bezig tot ${esc(clock(now.ends_at))}` : `Vandaag om ${esc(clock(now.starts_at))}, ${long} min`}</div>${why ? `<div>${esc(why)}</div>` : ""}</div>
-      ${start ? `<button class="btn" data-begin>Begin nu</button>` : strong && !ran ? `<button class="btn" data-log>Ik heb dit gedaan</button>` : ""}
-      <div class="acts">${start ? `<button class="link" data-shift>Verzet</button>` : ""}${start && strong ? `<button class="link" data-log>Al gedaan</button>` : ""}${strong && ran ? `<button class="link" data-unstrength>Toch niet gedaan</button>` : ""}${mine && !ran ? `<button class="link" data-cancel>Toch niet</button>` : ""}</div>`}
+      ${!rest ? `<button class="btn" data-begin>Begin nu</button><button class="btn ghost" data-plan>Plan in</button>` : now ? `<button class="btn" data-go="rest">Vandaag rust</button>` : `<button class="btn" data-plan>Plan de volgende in</button>`}${rest ? `<button class="btn ghost" data-train="learn">Leer de oefeningen</button>` : ""}` : `<div><b class="call">${esc(now.title)}</b><div class="sub">${now.all_day ? "Vandaag" : busy && !over ? `Bezig tot ${esc(clock(now.ends_at))}` : `Vandaag om ${esc(clock(now.starts_at))}, ${long} min`}</div>${why ? `<div>${esc(why)}</div>` : ""}</div>
+      ${start ? `<button class="btn" data-begin>Begin nu</button>` : kind === "home" && !ran ? `<button class="btn" data-train>Open je training</button>` : strong && !ran ? `<button class="btn" data-log>Ik heb dit gedaan</button>` : ""}
+      <div class="acts">${start ? `<button class="link" data-shift>Verzet</button>` : ""}${(start && strong) || (kind === "home" && !ran && !start) ? `<button class="link" data-log>Al gedaan</button>` : ""}${strong && ran ? `<button class="link" data-unstrength>Toch niet gedaan</button>` : ""}${mine && !ran ? `<button class="link" data-cancel>Toch niet</button>` : ""}</div>`}
     ${ui.note ? `<div class="note" role="status">${esc(ui.note)}</div>` : ""}
     <button class="link" data-other aria-expanded="${ui.more}">${ui.more ? "Minder" : "Iets anders"}</button>
     ${ui.more ? `<div class="field"><span>Hoeveel minuten heb je?</span><div class="seg" role="group" aria-label="Minuten">${TIMES.map((t) => `<button data-min="${t}" aria-label="${t} minuten" aria-pressed="${t === minutes}">${t}</button>`).join("")}</div></div>
     <div class="kinds" role="group" aria-label="Wat ga je doen?">${Object.entries(KINDS).map(([k, v]) => { const short = minutes < v.min; return `<button data-kind="${k}" aria-pressed="${kind === k}" ${short ? "disabled" : ""}><b>${v.name}</b>${short ? `<i>vanaf ${v.min} min</i>` : k === best && kind !== k ? `<i class="best">Advies</i>` : ""}</button>`; }).join("")}</div>
     ${ui.ask ? `<div class="ask" role="alert"><b>${esc(fit(ui.ask, x).why)}</b><div class="acts"><button class="btn" data-go="${lighter(ui.ask, minutes, x)}">Liever ${esc(say(lighter(ui.ask, minutes, x)))}</button><button class="link" data-go="${ui.ask}">Toch ${esc(say(ui.ask))}</button></div></div>` : ""}
-    <div class="acts"><button class="link" data-meet>Met anderen afgesproken</button><button class="link" data-add>Zelf een training toevoegen</button></div>
+    <div class="acts"><button class="link" data-train="all">Alle oefeningen</button><button class="link" data-train="stretch">Even rekken</button>${rest ? "" : `<button class="link" data-train="learn">Leer de oefeningen</button>`}<button class="link" data-meet>Met anderen afgesproken</button><button class="link" data-add>Zelf een training toevoegen</button></div>
     ${((l) => (l.length ? `<div class="ahead"><h3>De komende dagen</h3>${l.map((e) => `<div><b>${esc(day(dayOf(e.starts_at)))}</b><span>${esc(e.title)}</span><i>${e.all_day ? "" : esc(clock(e.starts_at))}</i></div>`).join("")}</div>` : ""))(weekAhead(x))}` : ""}</div>`;
 
   const there = (e) => `Staat al in je agenda${e.all_day ? "" : `, om ${clock(e.starts_at)}`}.`;
@@ -74,7 +74,8 @@ export function chooseCard(m, data, today, tools) {
     on("[data-kind]", (b) => { const k = b.dataset.kind; if (k === kind && !ui.ask) return; if (fit(k, x).fit === "warn" && k !== kind) { ui.ask = k; ui.note = ""; tools.redraw(); } else apply({ kind: k }); });
     on("[data-go]", (b) => (b.dataset.go === kind ? ((ui.ask = null), tools.redraw()) : apply({ kind: b.dataset.go })));
     const open = (s, more = {}) => { ui.note = ""; ui.form = { kind: s.kind, minutes: s.minutes, day: s.day, time: s.start ? clock(s.start) : "", ...more }; tools.redraw(); };
-    on("[data-begin]", () => { const d = new Date(); d.setSeconds(0, 0); apply(now ? { kind, minutes: long, start: d, from: now } : { kind: tip.kind, start: d }); });
+    on("[data-begin]", () => { const d = new Date(); d.setSeconds(0, 0); apply(now ? { kind, minutes: long, start: d, from: now } : { kind: tip.kind, start: d }); if ((now ? kind : tip.kind) === "home") tools.train(now ? long : minutes); });
+    on("[data-train]", (b) => tools.train(b.dataset.train ? minutes : long, b.dataset.train || "today"));
     on("[data-plan]", () => open(suggest(minutes, x, rest ? null : tip.kind)));
     on("[data-shift]", () => open({ kind, minutes: long, day: today, start: new Date(now.starts_at) > x.now ? new Date(now.starts_at) : suggest(long, { ...x, events: x.events.filter((e) => e !== now) }, kind).start }, { from: now }));
     on("[data-meet]", () => open({ kind: "swimming", minutes: 60, day: addDays(today, 1) }, { shared: true }));

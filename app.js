@@ -9,6 +9,7 @@ import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, la
 import { openMenu, openTask, wireMenu, effortLabel } from "./taskmenu.js";
 import { MUSCLES, SORE, bodyLine, effortWord, isMisfire, loadRatio, muscleNames, plainTitle, trainingDay } from "./training.js";
 import { closetPage } from "./closet.js";
+import { guestPart } from "./guest.js";
 import { coachPage } from "./coach.js";
 import { housePart } from "./house.js";
 import { figurePanel } from "./figure/panel.js";
@@ -118,7 +119,7 @@ const load = {
   async training() {
     if (DEMO) return demoData.training;
     const [workouts, soreness, sleep] = await Promise.all([
-      q(sb.from("workouts").select("id,start_at,duration_min,distance_m,sport,kind,perceived_effort,muscles,origin").is("deleted_at", null).gte("start_at", new Date(addDays(today(), -56) + "T00:00:00").toISOString())),
+      q(sb.from("workouts").select("id,start_at,duration_min,distance_m,sport,kind,perceived_effort,muscles,origin,notes").is("deleted_at", null).gte("start_at", new Date(addDays(today(), -56) + "T00:00:00").toISOString())),
       q(sb.from("muscle_soreness").select("day,muscle,level").gte("day", addDays(today(), -10))),
       q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", new Date(today() + "T00:00:00").toISOString())).catch(() => []),
     ]);
@@ -188,14 +189,18 @@ const ICONS = {
   energie: svg('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'), boodschappen: svg('<path d="M3.5 5h2.2l2 10h9.6l2-7H6.4"/><circle cx="9.5" cy="19" r="1.2"/><circle cx="16" cy="19" r="1.2"/>'),
   kleding: svg('<path d="M12 8.5V7.6a2.1 2.1 0 1 0-2.1-2.1M12 8.5l8.3 6.2a1.3 1.3 0 0 1-.8 2.3h-15a1.3 1.3 0 0 1-.8-2.3z"/>'),
   coach: svg('<path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500h-7l-4.500 3.500v-3.500H5A1.500 1.500 0 0 1 3.500 15V7A1.500 1.500 0 0 1 5 5.500z"/>'),
+  locatie: svg('<path d="M12 21s-6.500-6-6.500-11a6.500 6.500 0 0 1 13 0c0 5-6.500 11-6.500 11z"/><circle cx="12" cy="10" r="2.300"/>'),
+  agenda: svg('<rect x="4" y="5.500" width="16" height="14.500" rx="2.500"/><path d="M4 10h16M8.500 3.500v4M15.500 3.500v4"/>'),
+  geld: svg('<rect x="3.500" y="6" width="17" height="12.500" rx="2.500"/><path d="M3.500 10h17M7 15h3"/>'),
+  meer: svg('<path d="M12 5.500v.01M12 12v.01M12 18.500v.01" stroke-width="3"/>'),
   uiterlijk: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/>'),
 };
 const SUB = {
-  coach: () => coachPage({ sb, demo: DEMO, app, h, esc, header, here: () => route() === "meer/coach" }), training: viewTraining, sport: viewSport, prestaties: viewRewards, energie: viewEnergy, boodschappen: viewShopping, kleding: viewCloset, uiterlijk: viewLook };
+  coach: () => coachPage({ sb, demo: DEMO, app, h, esc, header, here: () => route() === "meer/coach" }), training: viewTraining, thuis: viewHomeTraining, sport: viewSport, prestaties: viewRewards, energie: viewEnergy, boodschappen: viewShopping, kleding: viewCloset, uiterlijk: viewLook };
 
 // Wie alleen meekijkt in de kast van een ander heeft zelf geen gegevens: die ziet alleen de kledingpagina.
 let guest = DEMO ? new URLSearchParams(location.search).get("demo") === "mama" : localStorage.getItem("guest") === "1";
-let guestPages = (localStorage.getItem("guest-pages") || "kleding").split(","); // wat er met een gast gedeeld is
+let guestPages = DEMO ? ["kleding", "locatie", "agenda", "geld", "huis"] : (localStorage.getItem("guest-pages") || "kleding").split(","); // wat er met een gast gedeeld is
 let house = null;
 const housing = () => (house ??= housePart({ sb, demo: DEMO ? demoData.house : null, toast, redraw, save: queue }));
 /** Voor wie de huislijst met je deelt: geen boodschappen en niets anders van LifeOS. */
@@ -208,20 +213,38 @@ async function viewHouse() {
 }
 /** Wat is er met mij gedeeld als ik zelf geen LifeOS heb? null: niet te zien, []: niets of ik heb mijn eigen gegevens. */
 async function sharedWithMe(me) {
-  const [closets, lists] = await Promise.all([q(sb.rpc("my_closets")).catch(() => null), q(sb.from("shopping_lists").select("user_id").is("deleted_at", null)).catch(() => null)]);
+  const [closets, shares, lists] = await Promise.all([q(sb.rpc("my_closets")).catch(() => null), guests().shares().catch(() => null), q(sb.from("shopping_lists").select("user_id").is("deleted_at", null)).catch(() => null)]);
   if (!lists) return null;
   if (closets?.some((c) => c.mine) || lists.some((l) => l.user_id === me)) return [];
-  return [...(lists.length ? ["huis"] : []), ...(closets?.length ? ["kleding"] : [])];
+  const has = (p) => shares?.includes(p);
+  return [...(closets?.length ? ["kleding"] : []), ...(has("place") ? ["locatie"] : []), ...(has("agenda") ? ["agenda"] : []), ...(has("money") ? ["geld"] : []), ...(lists.length ? ["huis"] : [])];
+}
+let guestView = null;
+const guests = () => (guestView ??= guestPart({ sb, demo: DEMO ? demoData.guest : null, app, h, today, toast, show: withData, goto: (p) => { location.hash = "#/" + p; } }));
+const GUEST = { kleding: ["Kleding", () => viewCloset()], locatie: ["Locatie", () => guests().place()], agenda: ["Agenda", () => guests().agenda()], geld: ["Geld", () => guests().money()], huis: ["Spullen voor huis", () => viewHouse()] };
+/** Wie meekijkt: kleding vult het scherm, links staan kleine icoontjes onder elkaar. De rest zit achter de drie puntjes. */
+function renderGuest(r) {
+  const page = guestPages.includes(r.split("/").pop()) ? r.split("/").pop() : guestPages[0], rail = guestPages.filter((p) => p !== "huis" || guestPages.length === 1);
+  document.body.classList.add("guest"); tabs.hidden = false; guests().leave(); guests().dress(guestPages.includes("kleding"));
+  tabs.replaceChildren(h(rail.map((p) => `<a href="#/${p}" aria-label="${GUEST[p][0]}" title="${GUEST[p][0]}" ${p === page ? 'aria-current="page"' : ""}>${ICONS[p === "huis" ? "boodschappen" : p]}</a>`).join("") + `<button class="guest-more" aria-label="Meer" aria-expanded="false">${ICONS.meer}</button><div class="menu guest-menu" hidden>${guestPages.includes("huis") && guestPages.length > 1 ? `<button data-to="huis">Spullen voor huis</button>` : ""}<button data-look>Licht of donker</button><button data-out>Uitloggen</button></div>`));
+  const menu = tabs.querySelector(".guest-menu"), more = tabs.querySelector(".guest-more");
+  const open = (yes) => { menu.hidden = !yes; more.setAttribute("aria-expanded", yes); if (yes) menu.querySelector("button").focus(); };
+  more.onclick = () => open(menu.hidden); tabs.onkeydown = (e) => { if (e.key === "Escape" && !menu.hidden) { open(false); more.focus(); } };
+  tabs.onfocusout = (e) => { if (!menu.hidden && !tabs.contains(e.relatedTarget)) open(false); };
+  menu.querySelector("[data-to]")?.addEventListener("click", () => { location.hash = "#/huis"; });
+  menu.querySelector("[data-look]").onclick = () => { const el = document.documentElement, dark = getComputedStyle(el).colorScheme === "dark"; setLook("mode", dark ? "light" : "dark"); open(false); };
+  menu.querySelector("[data-out]").onclick = signOut;
+  return GUEST[page][1]();
 }
 let closet = null;
 async function viewCloset() {
   closet ??= closetPage({
     sb, demo: DEMO ? demoData.closet : null, app, h, header, today, toast, onOut: signOut,
-    onGuest: (yes) => { yes ||= guest && guestPages.includes("huis"); if (yes === guest) return; guest = yes; if (yes) localStorage.setItem("guest", "1"); else localStorage.removeItem("guest"); render(true); },
+    onGuest: (yes) => { yes ||= guest && guestPages.some((p) => p !== "kleding"); if (yes === guest) return; guest = yes; if (yes) localStorage.setItem("guest", "1"); else localStorage.removeItem("guest"); render(true); },
   });
   await withData("closet", closet.read, closet.draw);
 }
-async function signOut() { await sb.auth.signOut(); await notes.dropKey(); sessionStorage.clear(); ["guest", "guest-pages", "known"].forEach((k) => localStorage.removeItem(k)); location.hash = ""; location.reload(); }
+async function signOut() { await sb.auth.signOut(); await notes.dropKey(); sessionStorage.clear(); ["guest", "guest-pages", "known", "lifeos-home", "lifeos-learn"].forEach((k) => localStorage.removeItem(k)); location.hash = ""; location.reload(); }
 
 function greeting() { const u = new Date().getHours(); return u < 6 ? "Goedenacht" : u < 12 ? "Goedemorgen" : u < 18 ? "Goedemiddag" : "Goedenavond"; }
 
@@ -933,11 +956,30 @@ async function viewTraining() {
   await withData("training", loadSport, (d) => {
     const t = today(), m = trainingDay(d.training, d.events, t);
     let tools = null; // komt van wireTraining, zodat bewaren en terugdraaien overal gelijk gaat
-    const card = chooseCard(m, d, t, { weekday, keep: (...a) => tools.keep(...a), redraw, create: (e) => tools.create(e), move: (...a) => tools.move(...a), drop: (e) => tools.drop(e), log: (w) => tools.log(w) });
+    const card = chooseCard(m, d, t, { weekday, keep: (...a) => tools.keep(...a), redraw, create: (e) => tools.create(e), move: (...a) => tools.move(...a), drop: (e) => tools.drop(e), log: (w) => tools.log(w), train: (minutes, view) => { homeAsk = { minutes, view }; location.hash = "#/meer/thuis"; } });
     app.replaceChildren(h(`${header("Training", "#/meer")}<div class="narrow-page">${card.html}</div>`));
     wireTraining(m, d.training, d, (t) => { tools = t; }); card.wire(app);
   });
 }
+
+let atHome = null, homeAsk = null; // de training blijft bestaan, ook als het scherm ververst
+/** Thuis trainen of rekken met het mannetje erbij. */
+async function viewHomeTraining() {
+  const { homeTraining } = await import("./figure/home.js"); if (route() !== "meer/thuis") return; // pas laden als je het opent
+  await withData("training", loadSport, (d) => {
+    const t = today(), m = trainingDay(d.training, d.events, t); let tools = null;
+    app.replaceChildren(h(`${header("Thuis trainen", "#/meer/training")}<div class="narrow-page"><section class="card"><div id="home-training"></div></section></div>`));
+    wireTraining(m, d.training, d, (x) => { tools = x; });
+    const body = { status: m.status, call: m.strength.call, legsSoon: m.legsSoon, today: t, late: new Date().getHours() >= 20, fit: fitness(m.done.map((w) => ({ date: w.day, minutes: w.minutes, effort: w.rpe })), t), minutes: homeAsk?.minutes, workouts: d.training.workouts.filter((w) => w.notes) };
+    app.querySelector(".bar-top .back")?.addEventListener("click", (e) => { if (atHome?.back()) e.preventDefault(); });
+    const spot = document.getElementById("home-training");
+    const save = (r) => { const end = new Date(); tools.log({ id: crypto.randomUUID(), sport: r.stretch ? "yoga" : "fitness", kind: r.stretch ? "everyday" : "training", start_at: new Date(end - r.minutes * 6e4).toISOString(), end_at: end.toISOString(), duration_min: r.minutes, perceived_effort: r.stretch ? null : r.minutes <= 10 ? 5 : 6, muscles: r.stretch ? null : r.muscles, origin: "manual", notes: r.notes }); };
+    if (atHome) { spot.replaceWith(atHome.root); atHome.save = save; atHome.update(body); }
+    else { let lock = null; atHome = homeTraining(spot, body, { save: (r) => atHome.save(r), awake: async (on) => { try { if (on) lock = await navigator.wakeLock?.request("screen"); else { await lock?.release(); lock = null; } } catch { /* mag niet, dan gaat het scherm gewoon uit */ } } }); atHome.save = save; }
+    if (homeAsk) { atHome.open(homeAsk.minutes, homeAsk.view); homeAsk = null; }
+  });
+}
+addEventListener("hashchange", () => { if (route() !== "meer/thuis") atHome?.leave(); });
 
 const SPORT_NAME = { fitness: "Kracht", running: "Hardlopen", swimming: "Zwemmen", cycling: "Fietsen", hockey: "Hockey", yoga: "Yoga", football: "Voetbal", tennis: "Tennis" };
 let figure = null; // één mannetje dat blijft bestaan, ook als het scherm ververst
@@ -1050,14 +1092,8 @@ function drawTabs(r) {
 function render(quiet) {
   const r = route(); currentRoute = r;
   const [top, sub] = r.split("/");
-  tabs.hidden = guest;
-  if (guest) {
-    if (quiet !== true) window.scrollTo(0, 0);
-    const both = guestPages.length > 1, page = both ? (sub === "kleding" ? "kleding" : "huis") : guestPages[0];
-    tabs.hidden = !both;
-    if (both) tabs.replaceChildren(h(`<div class="name">LifeOS</div>${[["huis", "boodschappen", "Huis"], ["kleding", "kleding", "Kleding"]].map(([k, to, n]) => `<a href="#/meer/${to}" ${k === page ? 'aria-current="page"' : ""}>${ICONS[to]}${n}</a>`).join("")}`));
-    return page === "huis" ? viewHouse() : viewCloset();
-  }
+  if (guest) { if (quiet !== true) window.scrollTo(0, 0); return renderGuest(r); }
+  document.body.classList.remove("guest");
   drawTabs(r);
   if (quiet !== true) window.scrollTo(0, 0);
   if (top === "meer" && SUB[sub]) return SUB[sub]();

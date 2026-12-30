@@ -14,7 +14,7 @@ const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = (x) => { 
 // Een draaiing is drie kolommen [x, y, z].
 const turn = (m, v) => add(add(mul(m[0], v[0]), mul(m[1], v[1])), mul(m[2], v[2]));
 const times = (a, b) => b.map((c) => turn(a, c)), flip = (m) => [0, 1, 2].map((i) => [m[0][i], m[1][i], m[2][i]]);
-const rotX = (a) => [[1, 0, 0], [0, Math.cos(a), Math.sin(a)], [0, -Math.sin(a), Math.cos(a)]], rotY = (a) => [[Math.cos(a), 0, -Math.sin(a)], [0, 1, 0], [Math.sin(a), 0, Math.cos(a)]];
+const rotZ = (a) => [[Math.cos(a), Math.sin(a), 0], [-Math.sin(a), Math.cos(a), 0], [0, 0, 1]], rotX = (a) => [[1, 0, 0], [0, Math.cos(a), Math.sin(a)], [0, -Math.sin(a), Math.cos(a)]], rotY = (a) => [[Math.cos(a), 0, -Math.sin(a)], [0, 1, 0], [Math.sin(a), 0, Math.cos(a)]];
 const frame = (dir, pole) => { const y = norm(dir), z = norm(sub(pole, mul(y, dot(pole, y)))); return [cross(y, z), y, z]; };
 
 // ---------- skelet in rust (meters, kijkt naar +z, links is +x) ----------
@@ -22,6 +22,7 @@ const PELVIS = [0, .97, 0], SHOULDER = [.185, 1.45, -.005], HIP = [.095, .92, 0]
 const ARM = [.42, -.9075, 0], UPPER = .29, FORE = .325; // onderarm tot midden van de hand
 const ELBOW = add(SHOULDER, mul(ARM, UPPER)), HAND = add(ELBOW, mul(ARM, FORE)), WRIST = add(ELBOW, mul(ARM, .255));
 const THIGH = len(sub(KNEE, HIP)), SHIN = len(sub(ANKLE, KNEE));
+const EXTRA = ["inner", "hip", "neck"];
 export const GROUPS = ["quads", "hamstrings", "glutes", "calves", "chest", "back", "shoulders", "arms", "core"];
 
 // ---------- lichaam ----------
@@ -97,7 +98,10 @@ function bodyMesh() {
     if (a !== f[at(i, j, k + 1)] < 0) quad(id[at(i - 1, j - 1, k)], id[at(i, j - 1, k)], id[at(i, j, k)], id[at(i - 1, j, k)]);
   }
   const V = pos.length / 3, nor = new Float32Array(V * 3), bone = new Float32Array(V * 4), wt = new Float32Array(V * 4), group = new Int8Array(V), part = new Float32Array(V), e = .004;
-  const all = [...BASE, ...MUSCLE];
+  // De hand is hier een eigen bot (14 en 15), zodat hij plat op de vloer kan.
+  const all = [...BASE, ...MUSCLE].map((p) => (p.bone === 6 && p.a && p.a[1] < WRIST[1] ? { ...p, bone: 14 } : p));
+  // Plekken die geen eigen spier in het net hebben: binnenkant dij, voorkant heup en nek. Alleen zichtbaar als een oefening ze noemt.
+  const extra = EXTRA.map(() => new Float32Array(V)), zone = { inner: (x, y, z) => ease((.86 - y) / .05) * ease((y - .56) / .12) * ease((.1 - Math.abs(x)) / .03) * ease((.06 - Math.abs(z)) / .03), hip: (x, y, z) => ease((z - .02) / .03) * ease((.985 - y) / .04) * ease((y - .78) / .06) * ease((Math.abs(x) - .02) / .03) * ease((.17 - Math.abs(x)) / .02), neck: (x, y, z) => ease((y - 1.47) / .03) * ease((1.61 - y) / .03) * ease((.14 - Math.abs(x)) / .05) };
   for (let v = 0; v < V; v++) {
     const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2], g = norm([body(x + e, y, z) - body(x - e, y, z), body(x, y + e, z) - body(x, y - e, z), body(x, y, z + e) - body(x, y, z - e)]);
     nor.set(g, v * 3);
@@ -105,9 +109,10 @@ function bodyMesh() {
     for (const p of all) { const d = shape(p, Math.abs(x), y, z), b = p.bone > 3 && x < 0 ? p.bone + 1 : p.bone; if (d < (near.get(b) ?? 1)) near.set(b, d); if (p.g >= 0 && d < best) { best = d; mine = p.g; } }
     const low = Math.min(...near.values()), top = [...near].map(([b, d]) => [b, Math.exp((low - d) / .016)]).sort((p, q) => q[1] - p[1]).slice(0, 4), sum = top.reduce((t, w) => t + w[1], 0);
     top.forEach(([b, w], i) => { bone[v * 4 + i] = b; wt[v * 4 + i] = w / sum; });
+    EXTRA.forEach((k, i) => { extra[i][v] = zone[k](x, y, z); });
     group[v] = mine; part[v] = 1 - ease((best - .001) / .009);
   }
-  return (cached = { pos: new Float32Array(pos), nor, bone, wt, group, part, tri: new Uint16Array(tri), count: V });
+  return (cached = { pos: new Float32Array(pos), nor, bone, wt, group, part, extra, tri: new Uint16Array(tri), count: V });
 }
 
 // ---------- losse spullen: stang en bank ----------
@@ -130,6 +135,16 @@ const PLATE = .225;
 const BAR = [{ rod: [-.82, .82, .014], tone: .85 }, ...[-1, 1].flatMap((d) => [{ rod: [Math.min(d * .56, d * .6), Math.max(d * .56, d * .6), PLATE], tone: .1 }, { rod: [Math.min(d * .605, d * .635), Math.max(d * .605, d * .635), .17], tone: .22 }, { rod: [Math.min(d * .64, d * .665), Math.max(d * .64, d * .665), .035], tone: .7 }])];
 const BENCH = [{ box: [[0, .4, -.3], [.14, .035, .56]], tone: .16 }, { box: [[0, .18, .12], [.03, .18, .03]], tone: .4 }, { box: [[0, .18, -.72], [.03, .18, .03]], tone: .4 }, { box: [[0, .015, .12], [.2, .015, .03]], tone: .4 }, { box: [[0, .015, -.72], [.2, .015, .03]], tone: .4 }];
 
+const HOME = {
+  mat: [{ box: [[0, -.006, 0], [.36, .005, .98]], tone: .3 }], couch: [{ box: [[0, .21, 0], [.75, .21, .36]], tone: .34 }, { box: [[0, .58, -.3], [.75, .2, .07]], tone: .28 }],
+  chair: [{ box: [[0, .43, 0], [.22, .02, .21]], tone: .5 }, ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => ({ box: [[x * .19, .205, z * .18], [.018, .205, .018]], tone: .38 })), { box: [[0, .68, -.19], [.21, .13, .015]], tone: .46 }, ...[-1, 1].map((x) => ({ box: [[x * .19, .5, -.19], [.018, .3, .018]], tone: .38 }))],
+  stool: [{ box: [[0, .43, 0], [.24, .025, .21]], tone: .5 }, ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => ({ box: [[x * .2, .2, z * .17], [.018, .2, .018]], tone: .38 }))],
+  counter: [{ box: [[0, .88, .28], [.8, .02, .3]], tone: .62 }, { box: [[0, .43, .3], [.78, .43, .27]], tone: .3 }], step: [{ box: [[0, .1, 0], [.45, .1, .15]], tone: .36 }, { box: [[0, .2, .3], [.45, .2, .15]], tone: .3 }],
+  pack: [{ box: [[0, -.2, 0], [.14, .19, .085]], tone: .3 }, { box: [[0, -.24, .095], [.1, .1, .03]], tone: .4 }, { box: [[0, -.005, 0], [.045, .012, .012]], tone: .55 }], towel: [{ box: [[0, .006, 0], [.26, .006, .12]], tone: .8 }], bottle: [{ rod: [-.1, .1, .033], tone: .6 }, { rod: [.1, .125, .014], tone: .3 }],
+  strap: [{ box: [[0, 0, 0], [1, .022, .008]], tone: .8 }], line: [{ box: [[0, 0, 0], [.012, 1, .012]], tone: .8 }],
+  post: [{ box: [[0, 1, 0], [.03, 1, .05]], tone: .45 }],
+  wall: [{ box: [[0, 1, -.01], [.9, 1, .01]], tone: .3 }],
+};
 // ---------- houding ----------
 /** Twee botten van a naar b; het gewricht wijst naar pole. */
 function bend(a, b, l1, l2, pole) {
@@ -142,6 +157,7 @@ const side = (v, s) => [v[0] * s, v[1], v[2]];
 
 /**
  * p: pelvis, torso (draaiing), chest/head (extra draaiing), hands[2], elbow (richting, linkerkant), feet[2] {at, yaw, pitch}, knee (richting, linkerkant).
+ * Mag ook: elbows[2], knees[2], palms[2] {f: waar de vingers heen wijzen, n: waar de handpalm tegenaan ligt} (hands is dan de pols), en feet[i].point: de voet draait mee met het scheenbeen.
  * Geeft per bot een draaiing en verschuiving. joints is er voor de controles in de test.
  */
 export function solve(p) {
@@ -150,19 +166,63 @@ export function solve(p) {
   const put = (i, R, rest, pose) => { M[i] = [R, sub(pose, turn(R, rest))]; };
   put(0, p.torso, PELVIS, p.pelvis); put(1, p.torso, WAIST, waist); put(2, up, WAIST, waist);
   const NECK = [0, 1.5, -.015]; put(3, times(up, p.head || I), NECK, high(NECK));
-  const joints = { shoulder: [], elbow: [], hand: [], hip: [], knee: [], ankle: [], pelvis: p.pelvis, neck: high(NECK) };
+  const joints = { shoulder: [], elbow: [], hand: [], hip: [], knee: [], ankle: [], pelvis: p.pelvis, neck: high(NECK) }, H = [];
   [1, -1].forEach((s, i) => {
-    const sh = high(side(SHOULDER, s)), a = bend(sh, p.hands[i], UPPER, FORE, p.elbows ? p.elbows[i] : side(p.elbow, s)), rest = s > 0 ? REST.arm : REST.arm2;
+    const palm = p.palms?.[i], sh = high(side(SHOULDER, s)), a = bend(sh, p.hands[i], UPPER, palm ? PALM : FORE, p.elbows ? p.elbows[i] : side(p.elbow, s)), rest = s > 0 ? REST.arm : REST.arm2;
     put(4 + i, times(frame(sub(a.joint, sh), a.pole), rest), side(SHOULDER, s), sh);
     put(6 + i, times(frame(sub(a.end, a.joint), a.pole), rest), side(ELBOW, s), a.joint);
-    const hip = at(side(HIP, s)), foot = p.feet[i], l = bend(hip, foot.at, THIGH, SHIN, p.knee ? side(p.knee, s) : turn(rotY(s * foot.yaw), [0, 0, 1])), mir = (R) => (s > 0 ? R : R), legRest = (a, b) => (s > 0 ? null : flip(frame(sub(side(b, -1), side(a, -1)), [0, 0, 1])));
+    H[i] = palm ? ((R) => [R, sub(a.end, turn(R, side(WRIST, s)))])(times(frame(palm.f, palm.n), flip(frame(side(ARM, s), [-s, 0, 0])))) : M[6 + i];
+    const hip = at(side(HIP, s)), foot = p.feet[i], l = bend(hip, foot.at, THIGH, SHIN, p.knees ? p.knees[i] : p.knee ? side(p.knee, s) : turn(rotY(s * foot.yaw), [0, 0, 1])), legRest = (a, b) => (s > 0 ? null : flip(frame(sub(side(b, -1), side(a, -1)), [0, 0, 1])));
     put(8 + i, times(frame(sub(l.joint, hip), l.pole), legRest(HIP, KNEE) || REST.thigh), side(HIP, s), hip);
     put(10 + i, times(frame(sub(l.end, l.joint), l.pole), legRest(KNEE, ANKLE) || REST.shin), side(KNEE, s), l.joint);
-    put(12 + i, mir(times(rotY(s * foot.yaw), rotX(foot.pitch || 0))), side(ANKLE, s), l.end);
+    put(12 + i, foot.point != null ? times(M[10 + i][0], rotX(foot.point)) : times(rotY(s * foot.yaw), rotX(foot.pitch || 0)), side(ANKLE, s), l.end);
     joints.shoulder.push(sh); joints.elbow.push(a.joint); joints.hand.push(a.end); joints.hip.push(hip); joints.knee.push(l.joint); joints.ankle.push(l.end);
   });
-  return { M, joints };
+  return { M, joints, H };
 }
+
+// ---------- oefeningen als rij houdingen ----------
+// Een houding is een rijtje gewone getallen (graden en meters), dus van de ene naar de andere kun je vloeiend overgaan.
+// lean: 0 staan, 90 op je buik, -90 op je rug. spin: draai om je lengteas (90 = op je linkerzij). yaw: draai op de vloer.
+// at: plek van het bekken, of pin: [punt op het lijf, plek]. curl, twist, tilt: borstkas buigen, draaien, opzij. nod en look: hoofd.
+// arms/legs: één voor allebei, of [links, rechts]. Los in de lucht: hoeken { flex, abd, turn, bend | knee, point }. Vast: { palm, dir, down, pole }, { hand, pole }, { on, pole } (plek op je eigen lijf), { foot, yaw, pitch, pole }.
+const PALM = .255, lerp = (a, b, t) => (typeof a === "number" ? a + ((b ?? 0) - a) * t : Array.isArray(a) ? a.map((v, i) => lerp(v, b[i], t)) : a && typeof a === "object" ? Object.fromEntries(Object.keys({ ...a, ...b }).map((k) => [k, a[k] === undefined ? (typeof b[k] === "number" ? b[k] * t : b[k]) : b[k] === undefined ? (typeof a[k] === "number" ? a[k] * (1 - t) : a[k]) : lerp(a[k], b[k], t)])) : a);
+const other = (l) => Object.fromEntries(Object.entries(l).map(([k, v]) => [k, Array.isArray(v) ? side(v, -1) : v]));
+const pair = (v) => (Array.isArray(v) ? v : [v, other(v)]);
+/** Dezelfde houding, andere kant. */
+const mirror = (k) => ({ ...k, ...(k.at && { at: side(k.at, -1) }), ...(k.pin && { pin: k.pin.map((v) => side(v, -1)) }), ...Object.fromEntries(["spin", "yaw", "twist", "tilt", "look", "roll"].filter((n) => k[n]).map((n) => [n, -k[n]])), arms: pair(k.arms).map(other).reverse(), legs: pair(k.legs).map(other).reverse() });
+function pose(k) {
+  const R = (a) => rad(a || 0), torso = times(times(rotY(R(k.yaw)), rotX(R(k.lean))), rotY(R(k.spin))), chest = times(times(rotX(R(k.curl)), rotY(R(k.twist))), rotZ(R(k.tilt))), WAIST = [0, 1.1, 0], up = times(torso, chest);
+  const from = (rest) => (rest[1] < 1.1 ? turn(torso, sub(rest, PELVIS)) : add(turn(torso, sub(WAIST, PELVIS)), turn(up, sub(rest, WAIST)))), pelvis = k.at || sub(k.pin[1], from(k.pin[0]));
+  const p = { pelvis, torso, chest, head: times(times(rotZ(R(k.roll)), rotY(R(k.look))), rotX(R(k.nod))), hands: [], elbows: [], palms: [], feet: [], knees: [] }, limb = (B, l, s) => times(times(times(times(B, rotY(-s * R(l.back))), rotX(-R(l.flex))), rotZ(s * R(l.abd))), rotY(s * R(l.turn)));
+  pair(k.arms).forEach((l, i) => {
+    const s = i ? -1 : 1, pole = l.pole;
+    if (l.palm) { const f = norm(l.dir || [0, 0, 1]), n = norm(l.down || [0, -1, 0]); p.palms[i] = { f, n }; p.hands[i] = sub(sub(l.palm, mul(f, .06)), mul(n, .034)); p.elbows[i] = pole; }
+    else if (l.on) { p.hands[i] = add(pelvis, from(l.on)); p.elbows[i] = turn(up, pole); }
+    else if (l.hand) { p.hands[i] = l.hand; p.elbows[i] = pole; }
+    else { const A = limb(up, l, s), sh = add(pelvis, from(side(SHOULDER, s))), el = add(sh, mul(A[1], -UPPER)); p.hands[i] = add(el, mul(times(A, rotX(-R(Math.max(2, l.bend || 0))))[1], -FORE)); p.elbows[i] = mul(A[2], -1); }
+  });
+  pair(k.legs).forEach((l, i) => {
+    const s = i ? -1 : 1;
+    if (l.foot) { p.feet[i] = { at: l.foot, yaw: R(l.yaw), pitch: R(l.pitch), ...(l.point != null && { point: R(l.point) }) }; p.knees[i] = l.pole || turn(rotY(s * R(l.yaw)), [0, 0, 1]); }
+    else { const T = limb(torso, l, s), knee = add(add(pelvis, from(side(HIP, s))), mul(T[1], -THIGH)); p.feet[i] = { at: add(knee, mul(times(T, rotX(R(Math.max(2, l.knee || 0))))[1], -SHIN)), yaw: 0, point: R(l.point) }; p.knees[i] = T[2]; }
+  });
+  return p;
+}
+/**
+ * steps: [[houding, seconden erheen, seconden blijven], ...], daarna weer van voren af aan. still: welke houding je ziet als het beeld stilstaat.
+ * gear: [[ding, plek of functie van de gewrichten, draai]]. Het beeld past zichzelf om de hele beweging.
+ */
+function sequence({ steps, gear = [], still = 1, view, room = 0 }) {
+  steps = steps.map(([k, ...t]) => [{ ...k, arms: pair(k.arms), legs: pair(k.legs) }, ...t]);
+  const T = steps.reduce((t, x) => t + x[1] + x[2], 0); let box = null;
+  const at = (t) => { t = ((t % T) + T) % T; for (let i = 0; i < steps.length; i++) { const [k, go, stay] = steps[i]; if (t < go) return lerp(steps[(i + steps.length - 1) % steps.length][0], k, ease(t / go)); if ((t -= go) < stay) return k; t -= stay; } return steps.at(-1)[0]; };
+  // Begin bij de eerste houding, niet midden in de weg erheen.
+  const zero = steps[0][1];
+  const fitBox = () => { const lo = [9, 9, 9], hi = [-9, -9, -9]; steps.forEach(([k]) => { const j = solve(pose(k)).joints, n = j.neck, c = j.shoulder[0].map((v, i) => (v + j.shoulder[1][i]) / 2), head = add(n, mul(norm(sub(n, j.pelvis)), .26)); [n, head, j.pelvis, ...j.hand, ...j.knee, ...j.ankle, ...j.elbow, c].forEach((q) => q.forEach((v, i) => { lo[i] = Math.min(lo[i], v); hi[i] = Math.max(hi[i], v); })); }); lo[1] = Math.min(lo[1], 0); return (box = { mid: mix3(lo, hi, .5), r: len(sub(hi, lo)) / 2 + .02 + room }); };
+  return { steps, gear, view, period: T, home: true, still, get mid() { return (box || fitBox()).mid; }, get radius() { return (box || fitBox()).r; }, pose: (t, hold) => pose(hold == null ? at(t + zero) : steps[still][0]) };
+}
+export { sequence, mirror, pair, bodyMesh };
 
 const flat = (x, z, yaw) => [1, -1].map((s) => ({ at: [s * x, ANKLE[1], z], yaw, pitch: 0 }));
 const both = (v) => [v, side(v, -1)];
@@ -225,7 +285,7 @@ export const MOVES = {
 };
 
 // ---------- tekenen ----------
-const VS = `attribute vec3 p,n;attribute vec4 b,w;attribute float h,m;uniform vec4 B[42];uniform mat4 V;uniform float shadow;varying vec3 N,P;varying float H,Mu;
+const VS = `attribute vec3 p,n;attribute vec4 b,w;attribute float h,m;uniform vec4 B[48];uniform mat4 V;uniform float shadow;varying vec3 N,P;varying float H,Mu;
 vec3 pt(float i,vec4 q){int k=int(i+.5)*3;return vec3(dot(B[k],q),dot(B[k+1],q),dot(B[k+2],q));}
 void main(){vec4 q=vec4(p,1.),r=vec4(n,0.);vec3 s=pt(b.x,q)*w.x+pt(b.y,q)*w.y+pt(b.z,q)*w.z+pt(b.w,q)*w.w;N=pt(b.x,r)*w.x+pt(b.y,r)*w.y+pt(b.z,r)*w.z+pt(b.w,r)*w.w;
 if(shadow>.5){s=vec3(s.x-s.y*.22,.002,s.z-s.y*.16);}P=s;H=h;Mu=m;gl_Position=V*vec4(s,1.);}`;
@@ -251,37 +311,41 @@ export function createFigure(canvas, start = {}) {
     prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(prog)); gl.useProgram(prog);
     U = Object.fromEntries(["B", "V", "shadow", "eye", "base", "prop", "key", "fill"].map((k) => [k, gl.getUniformLocation(prog, k)]));
     const load = (m) => { const make = (d, t = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(t, b); gl.bufferData(t, d, gl.STATIC_DRAW); return b; }; return { m, n: m.tri.length, tri: make(m.tri, gl.ELEMENT_ARRAY_BUFFER), at: { p: [make(m.pos), 3], n: [make(m.nor), 3], b: [make(m.bone), 4], w: [make(m.wt), 4], m: [make(m.part), 1], h: [make(new Float32Array(m.count)), 1] } }; };
-    meshes = { body: load({ ...bodyMesh(), pos: grow(bodyMesh().pos, state.fit ?? START) }), bar: load(solid(BAR)), bench: load(solid(BENCH)) }; dirtyHeat = true;
+    meshes = { body: load({ ...bodyMesh(), pos: grow(bodyMesh().pos, state.fit ?? START) }), get(k) { return (this[k] ||= load(solid({ bar: BAR, bench: BENCH }[k] || HOME[k]))); } }; dirtyHeat = true;
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
   const draw = (mesh, M) => {
     for (const [k, [buf, size]] of Object.entries(mesh.at)) { const l = gl.getAttribLocation(prog, k); if (l < 0) continue; gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 0, 0); }
-    const B = new Float32Array(168); M.forEach(([R, o], i) => { for (let r = 0; r < 3; r++) B.set([R[0][r], R[1][r], R[2][r], o[r]], i * 12 + r * 4); });
+    const B = new Float32Array(192); M.forEach(([R, o], i) => { for (let r = 0; r < 3; r++) B.set([R[0][r], R[1][r], R[2][r], o[r]], i * 12 + r * 4); });
     gl.uniform4fv(U.B, B); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.tri); gl.drawElements(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0);
   };
   function paint() {
     if (gl.isContextLost()) return;
     const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(canvas.clientWidth * dpr), Hh = Math.round(canvas.clientHeight * dpr); if (!W || !Hh) return;
     if (canvas.width !== W || canvas.height !== Hh) { canvas.width = W; canvas.height = Hh; }
-    if (dirtyHeat) { const { m, at } = meshes.body, h = new Float32Array(m.count); for (let i = 0; i < m.count; i++) h[i] = m.group[i] < 0 ? 0 : (state.heat[GROUPS[m.group[i]]] || 0) * m.part[i]; gl.bindBuffer(gl.ARRAY_BUFFER, at.h[0]); gl.bufferData(gl.ARRAY_BUFFER, h, gl.DYNAMIC_DRAW); dirtyHeat = false; }
-    const move = MOVES[state.move], p = move.pose(clock, state.frozen ? move.still : undefined), { M } = solve(p), items = [[meshes.body, M, 0]];
-    if (move.props?.includes("bar")) items.push([meshes.bar, [[rotX(0), p.bar]], 1]);
-    if (move.props?.includes("bench")) items.push([meshes.bench, [[rotX(0), [0, 0, 0]]], 1]);
+    if (dirtyHeat) { const { m, at } = meshes.body, h = new Float32Array(m.count); for (let i = 0; i < m.count; i++) { h[i] = m.group[i] < 0 ? 0 : (state.heat[GROUPS[m.group[i]]] || 0) * m.part[i]; EXTRA.forEach((k, j) => { if (state.heat[k]) h[i] = Math.max(h[i], state.heat[k] * m.extra[j][i]); }); } gl.bindBuffer(gl.ARRAY_BUFFER, at.h[0]); gl.bufferData(gl.ARRAY_BUFFER, h, gl.DYNAMIC_DRAW); dirtyHeat = false; }
+    const move = MOVES[state.move], p = move.pose(clock, state.frozen ? move.still : undefined), { M, joints, H } = solve(p), items = [[meshes.body, [...M, ...H], 0]];
+    if (move.props?.includes("bar")) items.push([meshes.get("bar"), [[rotX(0), p.bar]], 1]);
+    if (move.props?.includes("bench")) items.push([meshes.get("bench"), [[rotX(0), [0, 0, 0]]], 1]);
+    // Spullen in huis. Een muur zie je alleen van de kant waar het mannetje staat, anders staat hij in de weg.
+    for (const [k, where, y = 0] of move.gear || []) { const w = typeof where === "function" ? where(joints, M) : where, spot = Array.isArray(w[0]) ? w : [rotY(rad(y)), w]; if (k === "wall" && dot(spot[0][2], sub([Math.sin(yaw) * (state.mirror ? -1 : 1), 0, Math.cos(yaw)].map((v) => v * 9), spot[1])) < 0) continue; items.push([meshes.get(k), [spot], 1, k === "wall" || k === "mat"]); }
     // Camera rond het mannetje; past altijd in beeld, ook smal.
-    const R = move.frame[1] * 1.07, cy = move.frame[0] - R * .12, a = W / Hh, fov = .42, D = R / Math.sin(fov / 2) / Math.min(1, a * 1.12), c = [0, cy, move.center || 0], eye = add(c, mul([Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(yaw) * Math.cos(tilt)], D));
+    const R = (move.frame ? move.frame[1] : move.radius) * 1.07, cy = move.frame ? move.frame[0] - R * .12 : move.mid[1] - R * .04, a = W / Hh, fov = .42, D = R / Math.sin(fov / 2) / Math.min(1, a * 1.12), c = move.frame ? [0, cy, move.center || 0] : [move.mid[0], cy, move.mid[2]], eye = add(c, mul([Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(yaw) * Math.cos(tilt)], D));
+    // Andere kant: het hele beeld in de spiegel, met spullen en al.
+    if (state.mirror) eye[0] = 2 * c[0] - eye[0];
     const z = norm(sub(eye, c)), x = norm(cross([0, 1, 0], z)), y = cross(z, x), f = 1 / Math.tan(fov / 2), near = D - 2.2, far = D + 2.2, A = (far + near) / (near - far), Bz = (2 * far * near) / (near - far), t = [-dot(x, eye), -dot(y, eye), -dot(z, eye)];
-    const V = []; for (let i = 0; i < 3; i++) V.push((f / a) * x[i], f * y[i], A * z[i], -z[i]); V.push((f / a) * t[0], f * t[1], A * t[2] + Bz, -t[2]);
+    const V = []; for (let i = 0; i < 3; i++) V.push((f / a) * x[i], f * y[i], A * z[i], -z[i]); V.push((f / a) * t[0], f * t[1], A * t[2] + Bz, -t[2]); if (state.mirror) for (let i = 0; i < 16; i += 4) V[i] = -V[i]; gl.frontFace(state.mirror ? gl.CW : gl.CCW);
     gl.viewport(0, 0, W, Hh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); gl.useProgram(prog); gl.uniformMatrix4fv(U.V, false, V); gl.uniform3fv(U.eye, eye); gl.uniform3fv(U.base, [.74, .72, .7]);
     // Het licht draait met je mee, zodat ook de rug goed te zien is.
     const light = (r, u, b) => norm(add(add(mul(x, r), [0, u, 0]), mul([z[0], 0, z[2]], b))); gl.uniform3fv(U.key, light(.45, .8, .6)); gl.uniform3fv(U.fill, light(-.7, .15, .5));
     gl.uniform1f(U.shadow, 1); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); gl.depthMask(false);
-    items.forEach(([m, B]) => draw(m, B));
+    items.forEach(([m, B, , flat]) => { if (!flat) draw(m, B); });
     gl.uniform1f(U.shadow, 0); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.disable(gl.STENCIL_TEST); gl.depthMask(true);
     items.forEach(([m, B, prop]) => { gl.uniform1f(U.prop, prop); draw(m, B); });
   }
   function loop(now) {
     raf = 0; if (gone) return; const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
-    if (state.playing) clock += dt; if (state.spin && state.playing) yaw += dt * .35;
+    if (state.playing) clock += dt * (state.speed || 1); if (state.spin && state.playing) yaw += dt * .35;
     paint(); if (state.playing && seen && !document.hidden) raf = requestAnimationFrame(loop);
   }
   const wake = () => { if (!raf && !gone && seen && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(loop); } };

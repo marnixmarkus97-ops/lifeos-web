@@ -5,7 +5,7 @@ import { EXERCISE, PICK, dayOf, judge, list, muscleNames, muscleStatus, sportsIn
 /** min: korter heeft geen zin. Een keuze is een gewone afspraak in je agenda, dus overal zichtbaar. */
 export const KINDS = {
   gym: { name: "Sportschool", say: "naar de sportschool", title: "Krachttraining", sport: "fitness", min: 30 },
-  home: { name: "Thuis, zonder spullen", say: "thuis trainen", title: "Thuistraining", sport: "fitness", min: 5 },
+  home: { name: "Thuis", say: "thuis trainen", title: "Thuistraining", sport: "fitness", min: 5 },
   running: { name: "Hardlopen", title: "Hardlopen", sport: "running", min: 10 },
   swimming: { name: "Zwemmen", title: "Zwemmen", sport: "swimming", min: 30 },
   cycling: { name: "Fietsen", title: "Fietsen", sport: "cycling", min: 30 },
@@ -16,7 +16,6 @@ export const TIMES = [5, 10, 20, 30, 60, 90];
 /** Staat als notitie bij wat je hier koos, zodat een nieuwe keuze die vervangt en nooit een eigen afspraak. */
 export const CHOSEN = "Zelf gekozen bij Training";
 const LEGS_SPORT = ["running", "cycling", "hockey"], CARDIO = ["swimming", "cycling", "running"], KEEP = 10; // zo kort past naast een andere training
-const AT_HOME = { quads: "squats", hamstrings: "heupbrug op één been", glutes: "heupbrug", calves: "kuitheffen", chest: "opdrukken", back: "superman", shoulders: "opdrukken met je heupen hoog", arms: "dips op een stoel", core: "plank" };
 
 export const chosen = (e) => !!e.description?.startsWith(CHOSEN);
 /** Haalt je keuze een geplande training naar voren, dan onthoudt de notitie waar die stond. Bedenk je je, dan gaat hij terug. */
@@ -47,10 +46,8 @@ export function strengthMuscles(x) {
 export function session(kind, minutes, x) {
   if (kind === "rest") return "Je spieren worden sterker terwijl je rust. Een wandeling mag altijd.";
   if (!["gym", "home"].includes(kind)) return "";
-  const muscles = strengthMuscles(x);
-  if (kind === "gym") return `Doe ${minutes >= 60 ? "3 of 4" : "2 of 3"} keer 8 tot 12: ${list(muscles.map((m) => EXERCISE[m]))}.`;
-  const moves = muscles.slice(0, minutes <= 5 ? 3 : 4), warm = minutes <= 5 ? 1 : 2, rounds = Math.min(5, Math.max(1, Math.floor((minutes - warm) / Math.max(1, moves.length))));
-  return `${warm} min warm worden, dan ${rounds} ${rounds === 1 ? "ronde" : "rondes"}: ${list(moves.map((m) => AT_HOME[m]))}. Steeds 40 seconden werk, 20 rust.${minutes <= KEEP ? " Dit houdt je op peil, meer niet." : ""}`;
+  if (kind === "gym") return `Doe ${minutes >= 60 ? "3 of 4" : "2 of 3"} keer 8 tot 12: ${list(strengthMuscles(x).map((m) => EXERCISE[m]))}.`;
+  return `Elke keer andere oefeningen. Het mannetje doet ze voor.${minutes <= KEEP ? " Dit houdt je op peil, meer niet." : ""}`; // welke precies: figure/pick.js
 }
 
 /** Past dit vandaag? go = ja, easy = rustig aan, warn = liever niet; jij beslist. */

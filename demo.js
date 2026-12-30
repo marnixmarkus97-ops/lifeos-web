@@ -22,7 +22,17 @@ export const demoData = {
       outfits: [{ id: "u1", name: "Uit eten met vrienden", items: ["1", "4", "7", "6"], times: 3, liked: true }, { id: "u2", name: "Naar kantoor", items: ["2", "5", "6"], times: 5 }, { id: "u3", name: "Zondag", items: ["3", "4"], times: 0 }],
       days: [{ day: day(0), name: "Naar kantoor", items: ["2", "5", "6"] }, { day: day(-1), name: "Uit eten met vrienden", items: ["1", "4", "7", "6"], liked: true }, { day: day(-3), name: "Zondag", items: ["3", "4"], liked: false }],
     },
+    plans: new URLSearchParams(location.search).get("demo") === "mama" ? [{ author_id: "ik", day: day(3), items: ["1", "4", "7", "6"], body: "Netjes voor het eten", answer: "yes" }] : [],
     reactions: [{ author_id: "m", author_name: "Mama", kind: "day", target: day(-1), liked: true, body: "Staat je goed!" }],
+  },
+  guest: {
+    place: { lat: 52.0907, lng: 5.1214, accuracy: 25, age: 240 },
+    agenda: { series: [], events: [["Hockeytraining", 1, 19.5, 1.5], [null, 1, 10, 1], ["Uit eten met vrienden", 3, 18.5, 3], [null, 4, 9, 8], ["Hockeywedstrijd", 5, 14, 2]].map(([title, n, at, len], i) => ({ id: "g" + i, title, all_day: false, starts_at: d(n, Math.floor(at), (at % 1) * 60), ends_at: d(n, Math.floor(at + len), ((at + len) % 1) * 60) })) },
+    money: {
+      accounts: [{ name: "Betaalrekening", saving: false, balance: 1843.12, at: d(0, 7, 30) }], bunq: { week: 200, balance: 86.4, at: d(0, 7, 30) }, reported: null,
+      pots: [{ title: "Spaargeld bij mama", saved: 700, target: null, monthly: 300 }, { title: "Keuken", saved: 450, target: 3000, monthly: 150 }],
+      payments: [[0, "Jumbo", -23.45], [-1, "Eigen rekening bunq", -200], [-2, "Zorgverzekering", -142.5], [-3, "Werkgever", 2450], [-4, "Verhuurder", -850], [-6, "Energie", -118]].map(([n, who, amount]) => ({ on: day(n), who, amount })),
+    },
   },
   tasks: [
     { id: "1", title: "Zorgverzekering vergelijken", due_at: d(-1), due_all_day: true, status: "open", priority: "high", effort_minutes: 30, next_step: "Zoek je polis op" },

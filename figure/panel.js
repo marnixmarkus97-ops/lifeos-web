@@ -22,9 +22,9 @@ export function figurePanel(root, body, { move = null } = {}) {
     // Alleen wat vandaag past. De rest staat achter één knop, met erbij waarom niet.
     const t = today(body); if (at && !all && t.rest.includes(at)) all = true;
     const tab = (k, n, hint) => `<button data-move="${k || ""}" aria-pressed="${at === k}">${n}${hint ? `<i>${hint}</i>` : ""}</button>`;
-    tabs.innerHTML = tab(null, "Mijn spieren") + t.ok.map((k) => tab(k, EXERCISES[k].name, fits(k, body).fit === "light" ? "licht" : "")).join("") + (all ? t.rest.map((k) => tab(k, EXERCISES[k].name, "niet vandaag")).join("") : "") + (t.rest.length ? `<button class="fig-more" data-more aria-expanded="${all}">${all ? "Minder" : t.ok.length ? "Andere" : "Toch bekijken"}</button>` : "");
+    tabs.innerHTML = (t.ok.length || all ? tab(null, "Mijn spieren") : "") + t.ok.map((k) => tab(k, EXERCISES[k].name, fits(k, body).fit === "light" ? "licht" : "")).join("") + (all ? t.rest.map((k) => tab(k, EXERCISES[k].name, "niet vandaag")).join("") : "") + (t.rest.length ? `<button class="fig-more" data-more aria-expanded="${all}">${all ? "Minder" : t.ok.length ? "Andere" : "Toch bekijken"}</button>` : "");
     tabs.querySelector("[data-more]")?.addEventListener("click", () => { all = !all; if (!all && t.rest.includes(at)) { at = null; fig?.set({ move: "walk", heat: heatNow() }); } draw(); tabs.querySelector("[data-more]")?.focus({ preventScroll: true }); });
-    tabs.querySelectorAll("[data-move]").forEach((b) => { b.onclick = () => { at = b.dataset.move || null; fig?.set({ move: at || "walk", heat: heatNow() }); draw(); tabs.querySelector('[aria-pressed="true"]').focus({ preventScroll: true }); }; });
+    tabs.querySelectorAll("[data-move]").forEach((b) => { b.onclick = () => { at = b.dataset.move || null; fig?.set({ move: at || "walk", heat: heatNow() }); draw(); tabs.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true }); }; });
     play.textContent = playing ? "Pauze" : "Speel af";
     if (at) {
       const x = EXERCISES[at], f = fits(at, body), main = Object.keys(x.use).filter((k) => x.use[k] >= .8), help = Object.keys(x.use).filter((k) => x.use[k] >= .5 && x.use[k] < .8);
