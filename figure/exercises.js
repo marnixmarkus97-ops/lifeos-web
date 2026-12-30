@@ -50,3 +50,9 @@ export function fits(key, body) {
   if (x.lowBack && body.legsSoon) return { fit: "light", why: "Hou het licht. Je onderrug heb je nodig bij je volgende training." };
   return { fit: "yes", why: "Je spieren hiervoor zijn hersteld." };
 }
+
+/** Wat vandaag past staat voorop. rest is wat je beter overslaat; why staat er alleen als er niets past. */
+export function today(body) {
+  const all = ORDER.map((k) => ({ k, ...fits(k, body) })), ok = all.filter((x) => x.fit !== "no").sort((a, b) => (a.fit === "light") - (b.fit === "light"));
+  return { ok: ok.map((x) => x.k), rest: all.filter((x) => x.fit === "no").map((x) => x.k), why: ok.length ? "" : body.call === "rest" ? "Rust is vandaag beter. Een wandeling mag altijd." : new Set(all.map((x) => x.why)).size === 1 ? all[0].why : "De spieren voor deze oefeningen herstellen nog." };
+}

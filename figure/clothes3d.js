@@ -219,6 +219,9 @@ function lay(img, m, name, flip = false) {
     const top = 1.505, low = name === "parka" ? .7 : .85, run = [.62, .7, .78, .86].map((v) => m.run(mix(m.t, m.b, v))).map(([a, b]) => [b - a, (a + b) / 2]).sort((p, q) => p[0] - q[0])[1], high = (m.b - m.t) * ih;
     const torso = clamp(run[0] * iw, high * .42, high * .82), mid = run[1] * iw, sx = .375 / torso, sy = (top - low) / high, w = iw * sx, x1 = -mid * sx;
     x.drawImage(img, 0, m.t * ih, iw, high, X(x1), Y(top), X(x1 + w) - X(x1), Y(low) - Y(top));
+    // Waar de foto niets liet zien, zoals een mouw achter het lijf: per rij de gewone kleur van de romp. Zo lopen strepen door.
+    const copy = canvasOf(out.width, out.height); copy.getContext("2d").drawImage(out, 0, 0); const rest = plainBack(fill(copy));
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "destination-over"; x.drawImage(rest, 0, 0, out.width, out.height); x.globalCompositeOperation = "source-over"; return out;
   }
   x.setTransform(1, 0, 0, 1, 0, 0); return fill(out);
 }

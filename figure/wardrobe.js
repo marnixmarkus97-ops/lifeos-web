@@ -34,11 +34,12 @@ const plain = (p) => ({ pelvis: p.pelvis, torso: p.torso, chest: p.chest || EYE,
 
 /**
  * data: { garments: [{ id, name, kind, img, back, dirty, rack, fresh }], wear: [id], me: { skin, hair, cut }, fit: 0..1, backdrop: url }
- * host: wat de app erachter kan. onWear(ids), onRack(id, kast), onAdd(), onWash(), onMe(me), onBackdrop(), onOpen(id), tick(). Wat er niet is, krijgt geen knop.
+ * Ook: redo: [{ id, name, kind }], stukken die een nieuwe foto nodig hebben.
+ * host: wat de app erachter kan. onWear(ids), onRack(id, kast), onAdd(), onWash(), onMe(me), onBackdrop(), onOpen(id), onToday() voor de foto van vandaag, onLists(), onSettings(), tick(). Wat er niet is, krijgt geen knop.
  */
 export function wardrobe(el, data, host = {}) {
-  el.classList.add("wr"); el.innerHTML = `<canvas aria-label="Je kamer met twee kledingkasten"></canvas><div class="wr-tip" aria-live="polite"></div><div class="wr-card" hidden></div><div class="wr-bar"></div><div class="wr-sheet" hidden></div>`;
-  const canvas = el.querySelector("canvas"), tip = el.querySelector(".wr-tip"), card = el.querySelector(".wr-card"), bar = el.querySelector(".wr-bar"), sheet = el.querySelector(".wr-sheet"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.classList.add("wr"); el.innerHTML = `<canvas aria-label="Je kamer met twee kledingkasten"></canvas><div class="wr-tip" aria-live="polite"></div><div class="wr-top"></div><div class="wr-card" hidden></div><div class="wr-bar"></div><div class="wr-sheet" hidden></div>`;
+  const canvas = el.querySelector("canvas"), tip = el.querySelector(".wr-tip"), card = el.querySelector(".wr-card"), bar = el.querySelector(".wr-bar"), topbar = el.querySelector(".wr-top"), sheet = el.querySelector(".wr-sheet"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let gl; try { gl = new T.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" }); } catch (e) { console.error(e); el.innerHTML = `<p class="wr-none">Dit apparaat kan je kamer niet in 3D tonen.</p>`; return null; }
   gl.toneMapping = T.NeutralToneMapping; gl.toneMappingExposure = 1.08; gl.shadowMap.enabled = true; gl.shadowMap.type = T.PCFShadowMap;
   const scene = new T.Scene(), cam = new T.PerspectiveCamera(34, 1, .1, 30), wallColor = new T.Color("#d9d3c9"); scene.background = wallColor;
@@ -146,21 +147,35 @@ export function wardrobe(el, data, host = {}) {
   function sparkle() { if (calm) return; for (let i = 0; i < 34; i++) { const m = new T.Mesh(starGeo, starMat[i % 3]), a = Math.random() * 6.28; m.position.set(me.position.x + Math.cos(a) * .3, .5 + Math.random() * 1.2, me.position.z + Math.sin(a) * .3); m.userData = { v: [Math.cos(a) * (.25 + Math.random() * .4), .5 + Math.random() * .7, Math.sin(a) * .4], t0: clock + Math.random() * .25, life: .8 + Math.random() * .6 }; scene.add(m); sparks.push(m); } }
 
   // ---------- kasten, camera en lopen ----------
-  let open = 0, scenic = !!data.scenic, catwalk = null; const openK = { 1: 0, 2: 0 }, look = { p: new T.Vector3(0, 1.3, 7), t: new T.Vector3(0, 1.1, .4) };
-  function go(n) { open = n; tip.classList.remove("on"); catwalk = null; const L = LAYOUT[n]; walkTo = L ? new T.Vector3(L.stand[0], 0, L.stand[1]) : new T.Vector3(0, 0, 1.72); if (n) for (const p of pieces.values()) if (p.home?.n === n && p.node && !calm) { p.pop = clock + .28 + (p.home.order || 0) * .035; p.node.scale.setScalar(.001); } card.hidden = true; host.tick?.(); draw(); }
+  let kind = null, more = false, open = 0, scenic = !!data.scenic, catwalk = null; const openK = { 1: 0, 2: 0 }, look = { p: new T.Vector3(0, 1.3, 7), t: new T.Vector3(0, 1.1, .4) };
+  function go(n) { open = n; if (n) kind = null; more = false; tip.classList.remove("on"); catwalk = null; const L = LAYOUT[n]; walkTo = L ? new T.Vector3(L.stand[0], 0, L.stand[1]) : new T.Vector3(0, 0, 1.72); if (n) for (const p of pieces.values()) if (p.home?.n === n && p.node && !calm) { p.pop = clock + .28 + (p.home.order || 0) * .035; p.node.scale.setScalar(.001); } card.hidden = true; host.tick?.(); draw(); }
+  /** Wat er in beeld hoort, past altijd in de vrije ruimte tussen de knoppen boven en onder. */
   function view() {
     const a = cam.aspect, f = Math.tan((cam.fov * Math.PI) / 360); let x0, x1, y0, y1, z, up = .06;
-    if (scenic) { x0 = -.62; x1 = .62; y0 = -.2; y1 = 1.98; z = 0; } else if (open) { [x0, x1] = LAYOUT[open].frame; y0 = -.12; y1 = open === 1 ? 2.42 : 2.24; z = open === 1 ? .58 : .15; up = .12; } else { x0 = -1.32; x1 = 1.46; y0 = -.1; y1 = 2.45; z = .35; }
-    const d = Math.max((x1 - x0) / 2 / (f * a), (y1 - y0) / 2 / (f * .86)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 - (d * f * .06); return { p: [cx + (open ? 0 : 0), cy + d * up, z + d], t: [cx, cy, z] };
+    if (scenic) { x0 = -.62; x1 = .62; y0 = 0; y1 = 1.9; z = 0; } else if (open) { [x0, x1] = LAYOUT[open].frame; y0 = -.02; y1 = open === 1 ? 2.42 : 2.24; z = open === 1 ? .58 : .15; up = .12; } else if (kind) { x0 = -.5; x1 = .5; y0 = -.02; y1 = 1.9; z = 1.72; } else { x0 = -1.32; x1 = 1.46; y0 = -.02; y1 = 2.3; z = .35; }
+    const H = canvas.clientHeight || 1, high = 64, low = bar.offsetHeight + 24, free = clamp((H - high - low) / H, .3, 1), d = Math.max((x1 - x0) / 2 / (f * a), (y1 - y0) / 2 / (f * free)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 - ((low - high) / H) * d * f;
+    return { p: [cx, cy + d * up, z + d], t: [cx, cy, z] };
   }
 
   // ---------- tekst en knoppen ----------
   let hintTimer = 0; function say(text, ms = 2200) { tip.textContent = text; tip.classList.add("on"); clearTimeout(hintTimer); if (ms) hintTimer = setTimeout(() => tip.classList.remove("on"), ms); }
-  const ICON = { walk: `<path d="M13 4.5a1.6 1.6 0 1 0 0-.01M7 21l3-6 .5-5L7 12v3M10.500 10l3-1.500 2.500 3 2.500.8M10.500 14.500l3.500 2 1 4.500"/>`, dice: `<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01"/>`, photo: `<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6l1.500-2h5L16 6"/><circle cx="12" cy="13" r="3.500"/>`, plus: `<path d="M12 5v14M5 12h14"/>`, me: `<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.8-4 3.500-6 7-6s6.200 2 7 6"/>`, back: `<path d="M15 5l-7 7 7 7"/>` }, icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+  const ICON = { walk: `<path d="M13 4.5a1.6 1.6 0 1 0 0-.01M7 21l3-6 .5-5L7 12v3M10.500 10l3-1.500 2.500 3 2.500.8M10.500 14.500l3.500 2 1 4.500"/>`, dice: `<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01"/>`, photo: `<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6l1.500-2h5L16 6"/><circle cx="12" cy="13" r="3.500"/>`, plus: `<path d="M12 5v14M5 12h14"/>`, me: `<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.8-4 3.500-6 7-6s6.200 2 7 6"/>`, more: `<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>`, lists: `<path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/>`, settings: `<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>`, back: `<path d="M15 5l-7 7 7 7"/>` }, icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+  const TABS = [["top", "Bovenstuk", ["top", "knit"]], ["bottom", "Broek", ["bottom"]], ["jacket", "Jas", ["jacket"]], ["shoes", "Schoenen", ["shoes"]]];
   function draw() {
-    const ids = [...worn.values()].map((w) => w.g.id), b = (act, ic, label, on) => `<button data-act="${act}" aria-label="${label}" ${on == null ? "" : `aria-pressed="${on}"`}>${icon(ic)}<span>${label}</span></button>`;
-    bar.innerHTML = (open ? b("close", "back", "Dicht") : "") + b("walk", "walk", "Catwalk", !!catwalk) + b("dice", "dice", "Verras me") + (host.onBackdrop && !open ? b("photo", "photo", "Achtergrond", scenic) : "") + (host.onMe && !open ? b("me", "me", "Ik") : "") + (host.onAdd ? b("add", "plus", "Nieuw") : "") + (host.onWear && ids.length ? `<button class="wr-go" data-act="wear">Dit trek ik aan</button>` : "");
+    const ids = [...worn.values()].map((w) => w.g.id), same = (a, b) => a.length === b.length && a.every((i) => b.includes(i)), planned = (data.wear || []).filter((i) => byId(i)?.img), b = (act, ic, label, on) => `<button data-act="${act}" aria-label="${label}" ${on == null ? "" : `aria-pressed="${on}"`}>${icon(ic)}</button>`;
+    const extra = [["dice", "Verras me"], ["walk", catwalk ? "Stop catwalk" : "Catwalk"], ...(host.onBackdrop ? [["photo", scenic ? "Terug naar mijn kamer" : "Achtergrond"]] : []), ...(host.onMe ? [["me", "Zo zie ik eruit"]] : []), ...(host.onLists ? [["lists", "Mijn lijsten"]] : []), ...(host.onSettings ? [["settings", "Instellen"]] : [])]; if (host.onAdd) extra.unshift(["add", "Nieuw kledingstuk"]);
+    topbar.innerHTML = `${open || kind ? b("close", "back", "Terug") : ""}<i></i>${host.onToday ? b("today", "photo", "Foto van wat ik vandaag draag") : ""}${b("more", "more", "Meer", more)}${more ? `<div class="wr-more">${extra.map(([k, t]) => `<button data-act="${k}">${icon(ICON[k] ? k : "plus")}${t}</button>`).join("")}</div>` : ""}`;
+    const tab = TABS.find((t) => t[0] === kind), at = bar.querySelector(".wr-tray")?.scrollLeft || 0; let tray = "";
+    if (tab) {
+      const list = data.garments.filter((g) => g.img && tab[2].includes(g.kind)).sort((p, q) => !!p.dirty - !!q.dirty), redo = host.onOpen ? (data.redo || []).filter((g) => tab[2].includes(g.kind)) : [];
+      tray = `<div class="wr-tray">${list.map((g) => `<button data-wear="${esc(g.id)}" aria-pressed="${ids.includes(g.id)}"><img src="${esc(g.img)}" alt="" draggable="false"><span>${esc(g.name)}</span>${g.dirty ? "<small>In de was</small>" : ""}</button>`).join("")}${redo.map((g) => `<button data-redo="${esc(g.id)}">${icon("photo")}<span>${esc(g.name)}</span><small>Nieuwe foto nodig</small></button>`).join("")}${list.length || redo.length ? "" : `<p>Hier hangt nog niets.</p>${host.onAdd ? `<button class="wr-go" data-act="add">Toevoegen</button>` : ""}`}</div>`;
+    }
+    bar.innerHTML = tray + (host.onWear && ids.length && !same(ids, planned) ? `<button class="wr-go" data-act="wear">Dit trek ik aan</button>` : "") + `<div class="wr-kinds">${TABS.map(([k, t]) => `<button data-kind="${k}" aria-pressed="${kind === k}">${t}</button>`).join("")}</div>`;
+    const row = bar.querySelector(".wr-tray"); if (row && row.dataset.k !== kind) row.scrollLeft = drawn === kind ? at : 0; drawn = kind;
   }
+  let drawn = null;
+  /** Tik in de rij: aan, of weer uit. Een los shirt kiezen doet de trui erover uit, anders zie je er niets van. */
+  function pickOne(id) { const g = byId(id); if (!g) return; const w = [...worn].find(([, x]) => x.g.id === id); if (w) return off(w[0]); if (g.kind === "top" && worn.has("knit")) off("knit"); wear(id); }
   function showCard(g, actions) { card.hidden = false; card.innerHTML = `<div><b>${esc(g.name || "Nieuw stuk")}</b><span>${g.dirty ? "Ligt in de was" : g.note ? esc(g.note) : ""}</span></div>${actions.map(([k, t]) => `<button data-do="${k}">${t}</button>`).join("")}`; card.querySelectorAll("button").forEach((q) => { q.onclick = () => { card.hidden = true; const k = q.dataset.do; if (k === "off") off(slotOf(g)); else if (k === "open") host.onOpen?.(g.id); }; }); }
   function surprise() {
     const ok = (k) => data.garments.filter((g) => g.img && !g.dirty && !g.fresh && k.includes(g.kind)), one = (l) => l[Math.random() * l.length | 0], pick = [one([...ok(["top"]), ...ok(["knit"])]), one(ok(["bottom"])), one(ok(["shoes"]))].filter(Boolean); if (Math.random() < .35) { const j = one(ok(["jacket"])); if (j) pick.push(j); }
@@ -172,10 +187,15 @@ export function wardrobe(el, data, host = {}) {
     sheet.querySelectorAll("[data-k]").forEach((b) => { b.onclick = () => { const k = b.dataset.k; data.me = { ...m, [k]: k === "build" ? +b.dataset.v : b.dataset.v }; if (k === "build") reshape(); if (!head) skin.color.set(data.me.skin); hairMat.color.set(data.me.hair); dressHair(); host.onMe(data.me); meSheet(); }; }); sheet.querySelector("[data-face]")?.addEventListener("click", () => { sheet.hidden = true; host.onFace(); }); sheet.querySelector("[data-ok]").onclick = () => { sheet.hidden = true; };
   }
   sheet.onclick = (e) => { if (e.target === sheet) sheet.hidden = true; };
-  bar.onclick = (e) => { const a = e.target.closest("[data-act]")?.dataset.act; if (!a) return; card.hidden = true;
-    if (a === "close") go(0); else if (a === "walk") { if (catwalk) { catwalk = null; go(0); } else { go(0); catwalk = { t: 0 }; draw(); } } else if (a === "dice") surprise(); else if (a === "add") host.onAdd(); else if (a === "me") meSheet(); else if (a === "wear") host.onWear([...worn.values()].map((w) => w.g.id));
-    else if (a === "photo") { if (scenic) setScenic(false); else if (data.backdrop) { backdrop(data.backdrop); card.hidden = false; card.innerHTML = `<div><b>Jouw achtergrond</b></div><button>Andere foto</button>`; card.querySelector("button").onclick = () => { card.hidden = true; host.onBackdrop((u) => backdrop(u)); }; } else host.onBackdrop((u) => { data.backdrop = u; backdrop(u); }); } };
-  function setScenic(on) { scenic = on; room.root.visible = !on; catcher.visible = on; if (on) { go(0); walkTo = new T.Vector3(0, 0, 0); } else { scene.background = wallColor; go(0); } draw(); }
+  bar.onclick = topbar.onclick = (e) => {
+    const q = e.target.closest("button"); if (!q) return; const { act: a, wear: id, redo, kind: k } = q.dataset; card.hidden = true;
+    if (id) return pickOne(id); if (redo) return host.onOpen(redo);
+    if (k) { const same = kind === k; if (open || catwalk || scenic) { if (scenic) setScenic(false); go(0); } kind = same ? null : k; more = false; tip.classList.remove("on"); return draw(); }
+    if (a === "more") { more = !more; return draw(); } if (more) { more = false; draw(); }
+    if (a === "close") { kind = null; go(0); } else if (a === "today") host.onToday(); else if (a === "lists") host.onLists(); else if (a === "settings") host.onSettings(); else if (a === "walk") { kind = null; if (catwalk) { catwalk = null; go(0); } else { go(0); catwalk = { t: 0 }; draw(); } } else if (a === "dice") surprise(); else if (a === "add") host.onAdd(); else if (a === "me") meSheet(); else if (a === "wear") host.onWear([...worn.values()].map((w) => w.g.id));
+    else if (a === "photo") { if (scenic) setScenic(false); else if (data.backdrop) { backdrop(data.backdrop); card.hidden = false; card.innerHTML = `<div><b>Jouw achtergrond</b></div><button>Andere foto</button>`; card.querySelector("button").onclick = () => { card.hidden = true; host.onBackdrop((u) => backdrop(u)); }; } else host.onBackdrop((u) => { data.backdrop = u; backdrop(u); }); }
+  };
+  function setScenic(on) { scenic = on; kind = null; room.root.visible = !on; catcher.visible = on; if (on) { go(0); walkTo = new T.Vector3(0, 0, 0); } else { scene.background = wallColor; go(0); } draw(); }
   let bgTex = null; async function backdrop(url) { if (!url) return; try { const i = await loadImage(url), t = new T.Texture(i); t.colorSpace = T.SRGBColorSpace; t.needsUpdate = true; bgTex?.dispose(); bgTex = t; scene.background = t; cover(); setScenic(true); scene.background = t; } catch (e) { console.error(e); say("Die foto openen lukte niet"); } }
   function cover() { if (!bgTex) return; const a = cam.aspect, b = bgTex.image.width / bgTex.image.height; if (b > a) { bgTex.repeat.set(a / b, 1); bgTex.offset.set((1 - a / b) / 2, 0); } else { bgTex.repeat.set(1, b / a); bgTex.offset.set(0, (1 - b / a) / 2); } }
 
@@ -199,6 +219,7 @@ export function wardrobe(el, data, host = {}) {
     const mine = hold, n = looseMesh(g, await pic(g.img), await pic(g.back).catch(() => null)); if (hold !== mine) { drop(n); const q = pieces.get(id); if (q?.node) q.node.visible = true; return; } const q = pieces.get(id); if (q?.node) q.node.visible = false; if (q) q.held = true; n.position.copy(at); n.scale.setScalar(.6); scene.add(n); hold.node = n; hold.target = hold.target || at;
   }
   function down(e) {
+    if (more) { more = false; draw(); return; }
     if (hold || !e.isPrimary) return; canvas.setPointerCapture(e.pointerId); aim(e); const h = what(); hold = { ...h, x: e.clientX, y: e.clientY, lx: e.clientX, t: performance.now(), yaw: myYaw }; tip.classList.remove("on");
     if (h.kind === "piece") say(byId(h.id)?.name || "", 0); if (h.kind === "me" && !catwalk) { const w = wornAt(h.at.y), my = hold; if (w) hold.long = setTimeout(() => { if (hold === my && !my.moved) { my.kind = "piece"; lift(w.g.id, true); } }, 380); }
   }
@@ -252,11 +273,13 @@ export function wardrobe(el, data, host = {}) {
   const wake = () => { if (!raf && !gone && seen && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(loop); } };
   const eyes = new IntersectionObserver(([x]) => { seen = x.isIntersecting; wake(); }); eyes.observe(canvas); document.addEventListener("visibilitychange", wake);
 
-  (async () => { dressHair(); layers(); if (data.head) putHead(data.head); draw(); size(); { const v = view(); look.p.set(...v.p); look.t.set(...v.t); } if (!data.garments.some((g) => g.img)) say(data.waiting ? "Je kleding wordt nog uitgesneden" : "Je kast is nog leeg. Tik op Nieuw.", 0); else say("Tik op een kast", 0); wake(); for (const id of data.wear || []) await wear(id, { quiet: true }); await settle(true); if (data.scenic && data.backdrop) backdrop(data.backdrop); })();
+  (async () => { dressHair(); layers(); if (data.head) putHead(data.head); draw(); size(); { const v = view(); look.p.set(...v.p); look.t.set(...v.t); } if (!data.garments.some((g) => g.img)) say(data.waiting ? "Je kleding wordt nog uitgesneden" : "Je kast is nog leeg", 0); wake(); for (const id of data.wear || []) await wear(id, { quiet: true }); await settle(true); if (data.scenic && data.backdrop) backdrop(data.backdrop); })();
+  /** De app weet wat je vandaag draagt, bijvoorbeeld van je spiegelfoto: dan trekt je mannetje dat aan. */
+  function dressAs(ids) { const want = ids.map(byId).filter((g) => g?.img && slotOf(g)); if (!want.length) return; for (const [s, w] of [...worn]) if (!want.some((g) => g.id === w.g.id)) off(s, true); layers(); want.forEach((g) => wear(g.id)); }
   return {
-    /** Nieuwe gegevens uit de app: de kast past zich aan, wat je aanhebt blijft aan. */
-    update(next) { const was = data; data = { ...data, ...next }; if (next.fit !== undefined && Math.abs(next.fit - (was.fit ?? .3)) > .01) reshape(); for (const [s, w] of [...worn]) { const g = byId(w.g.id); if (!g) off(s, true); else w.g = g; } if (next.head !== undefined && next.head !== was.head) putHead(next.head); if (next.me) { if (!head) skin.color.set(data.me.skin || SKINS[1]); hairMat.color.set(data.me.hair || HAIRS[1]); } layers(); settle(); draw(); if (next.backdrop && next.backdrop !== was.backdrop) backdrop(next.backdrop); },
-    open: go, wear, off, get worn() { return [...worn.values()].map((w) => w.g.id); }, get state() { return { open, openK: { ...openK }, scenic, pieces: [...pieces.values()].map((p) => ({ id: p.g.id, n: p.home.n, how: p.home.how, ready: !!p.node })), at: me.position.toArray() }; },
+    /** Nieuwe gegevens uit de app: de kast past zich aan. Wat je aan het passen bent blijft aan, tenzij de app iets nieuws over vandaag weet. */
+    update(next) { const was = data, news = next.wear && String(next.wear) !== String(was.wear || []); data = { ...data, ...next }; if (next.fit !== undefined && Math.abs(next.fit - (was.fit ?? .3)) > .01) reshape(); for (const [s, w] of [...worn]) { const g = byId(w.g.id); if (!g) off(s, true); else w.g = g; } if (next.head !== undefined && next.head !== was.head) putHead(next.head); if (next.me) { if (!head) skin.color.set(data.me.skin || SKINS[1]); hairMat.color.set(data.me.hair || HAIRS[1]); } layers(); settle(); if (news) dressAs(next.wear); draw(); if (next.backdrop && next.backdrop !== was.backdrop) backdrop(next.backdrop); },
+    open: go, wear, off, pick(k) { kind = k; draw(); }, get worn() { return [...worn.values()].map((w) => w.g.id); }, get state() { return { open, openK: { ...openK }, scenic, pieces: [...pieces.values()].map((p) => ({ id: p.g.id, n: p.home.n, how: p.home.how, ready: !!p.node })), at: me.position.toArray() }; },
     /** Voor tests: een aantal tellen vooruit, zonder op het scherm te wachten. */
     advance(s) { size(); for (let i = 0; i < s * 30; i++) step(1 / 30); gl.render(scene, cam); }, screen(id) { const n = pieces.get(id)?.node; if (!n) return null; const v = n.getWorldPosition(new T.Vector3()).project(cam), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; },
     figureAt(y = 1.2) { const v = new T.Vector3(me.position.x, y, me.position.z).project(cam), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; }, surprise,

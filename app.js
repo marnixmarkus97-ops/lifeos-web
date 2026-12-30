@@ -857,7 +857,7 @@ async function viewShopping() {
 const weekday = (d) => (d === addDays(today(), 1) ? "morgen" : new Date(d + "T12:00:00").toLocaleDateString("nl-NL", { weekday: "long" }));
 const CALL = { go: "Trainen kan", easy: "Kort en rustig", move: "Vandaag niet", done: "Gedaan", rest: "Rust", enough: "Kracht is klaar", train: "Kracht past nu" };
 
-/** Wat kan je lijf vandaag, met één tik voor spierpijn. Zelf kiezen doe je op het trainingsscherm. */
+/** Wat kan je lijf vandaag, met één tik voor spierpijn. Na je antwoord is die vraag weg; wijzigen kan per spier op het trainingsscherm. Zelf kiezen doe je op het trainingsscherm. */
 function trainingCard(m) {
   const p = m.planned[0], s = m.strength, sore = m.tender.map((k) => m.status.find((x) => x.key === k)), level = Math.max(0, ...sore.map((x) => x.sore));
   const strength = (!p || p.call === "move" || p.call === "done") && s.call === "train";
@@ -865,7 +865,7 @@ function trainingCard(m) {
   return `<div class="card train"><div class="head"><h2>Je training</h2><a class="link" href="#/meer/training">Kies zelf ›</a></div>
     ${p ? `<div><b class="call">${CALL[p.call]}</b><div class="sub">${esc(p.event.title)}, ${esc(time(p.event.starts_at))}</div><div>${esc(p.why)}</div></div>${p.to ? `<button class="btn" data-move>Zet op ${esc(weekday(p.to.day))}</button>` : ""}` : ""}
     ${strength ? `<div><b class="call">${p && s.call === "train" ? "Wel kracht voor" : CALL[s.call]}${s.call === "train" ? `${p ? " " : ": "}${esc(muscleNames(s.muscles))}` : ""}</b><div>${esc(s.why)}</div></div>${s.call === "train" ? `<button class="btn ghost" data-strength>Ik heb dit gedaan</button>` : m.made ? `<button class="link" data-unstrength>Toch niet gedaan</button>` : ""}` : !p ? `<div class="sub">${esc(s.why)}</div>` : ""}
-    ${m.tender.length ? `<div class="field"><span>Spierpijn in je ${esc(muscleNames(m.tender))}?</span><div class="seg" role="group" aria-label="Spierpijn">${[0, 1, 2].map((l) => `<button data-sore="${l}" aria-pressed="${m.said ? Math.min(level, 2) === l : level > 0 && Math.min(level, 2) === l}">${SORE[l]}</button>`).join("")}</div></div>` : ""}</div>`;
+    ${m.tender.length && !m.said ? `<div class="field"><span>Spierpijn in je ${esc(muscleNames(m.tender))}?</span><div class="seg" role="group" aria-label="Spierpijn">${[0, 1, 2].map((l) => `<button data-sore="${l}" aria-pressed="${level > 0 && Math.min(level, 2) === l}">${SORE[l]}</button>`).join("")}</div></div>` : ""}</div>`;
 }
 
 /** raw = { workouts, soreness }; data = wat er op het scherm staat en de afspraken bevat. */
