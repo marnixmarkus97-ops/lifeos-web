@@ -5,7 +5,7 @@ export const MUSCLES = { quads: "bovenbenen voor", hamstrings: "bovenbenen achte
 export const SORE = ["Geen", "Beetje", "Flink", "Heel erg"];
 const LEGS = ["quads", "hamstrings", "glutes", "calves"];
 /** Bij gelijke stand eerst wat een sporter het vaakst laat liggen. */
-const PICK = ["back", "core", "glutes", "chest", "hamstrings", "shoulders", "quads", "arms", "calves"];
+export const PICK = ["back", "core", "glutes", "chest", "hamstrings", "shoulders", "quads", "arms", "calves"];
 /** Hoeveel een sport van elke spiergroep vraagt, van 0 tot 1. */
 const SHARE = {
   running: { calves: 1, quads: .8, hamstrings: .8, glutes: .6, core: .3 },
@@ -18,13 +18,13 @@ const SHARE = {
   fitness: Object.fromEntries(Object.keys(MUSCLES).map((m) => [m, .6])),
 };
 const MAIN = .6; // vanaf hier leunt de sport op die spier
-const EXERCISE = { quads: "squat", hamstrings: "Roemeense deadlift", glutes: "hip thrust", calves: "kuitheffen", chest: "opdrukken", back: "roeien", shoulders: "schouderdrukken", arms: "biceps curl en dips", core: "plank" };
+export const EXERCISE = { quads: "squat", hamstrings: "Roemeense deadlift", glutes: "hip thrust", calves: "kuitheffen", chest: "opdrukken", back: "roeien", shoulders: "schouderdrukken", arms: "biceps curl en dips", core: "plank" };
 
 const sharesOf = (w) => (w.muscles?.length ? Object.fromEntries(w.muscles.map((m) => [m, 1])) : SHARE[w.sport] || {});
 const restDays = (load) => (load < 60 ? 0 : load < 150 ? 1 : load <= 350 ? 2 : 3);
 const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00Z") - new Date(a + "T12:00:00Z")) / 864e5);
-/** Hoe rood een spier op het mannetje is, van 0 tot 1: zwaarder is feller, en het vervaagt tot een dag nadat hij hersteld is. */
-export const redness = (load, days) => (load < 30 ? 0 : Math.min(1, .25 + load / 450) * Math.max(0, 1 - days / (restDays(load) + 2)));
+/** Hoe rood een spier op het mannetje is, van 0 tot 1: zwaarder is feller, en het vervaagt tot hij hersteld is. */
+export const redness = (load, days) => (load < 30 || (days > 0 && days >= restDays(load)) ? 0 : Math.min(1, .25 + load / 450) * (1 - days / (restDays(load) + 1)));
 const later = (a, b) => (!a || (b && b > a) ? b : a);
 
 /** Per spiergroep: wanneer getraind, waarmee, hoe pijnlijk en vanaf welke dag hij weer kan. workouts: {day, sport, minutes, rpe, muscles}; soreness: {day, muscle, level}. */
@@ -46,7 +46,7 @@ export function muscleStatus(workouts, soreness, today) {
   });
 }
 
-const SPORTS = [["running", /hardlo|rennen|\bloop|\blopen|duurloop|interval/i], ["cycling", /fiets|wielren|spinning/i], ["swimming", /zwem/i], ["hockey", /hockey/i], ["fitness", /kracht|fitness|gym|sportschool/i]];
+const SPORTS = [["running", /hardlo|rennen|\bloop|\blopen|duurloop|interval/i], ["cycling", /fiets|wielren|spinning/i], ["swimming", /zwem/i], ["hockey", /hockey/i], ["fitness", /kracht|fitness|gym|sportschool|thuistraining/i]];
 /** Welke sport hoort bij een afspraak? "Fietsen of zwemmen" geeft er twee. */
 export const sportsIn = (title) => SPORTS.filter(([, r]) => r.test(title)).map(([s]) => s);
 const NAMES = { running: "hardlopen", cycling: "fietsen", swimming: "zwemmen", hockey: "hockey", fitness: "krachttraining" };
@@ -56,6 +56,8 @@ export const muscleNames = (keys) => { const legs = LEGS.filter((m) => keys.incl
 
 const RANK = { go: 0, easy: 1, move: 2 };
 function judgeSport(sport, status) {
+  // Bij kracht kies je zelf je spieren: twee herstelde groepen is genoeg.
+  if (sport === "fitness" && status.filter((s) => s.ready).length > 1) return { sport, call: "go", mine: [], sore: false, until: null };
   const mine = status.filter((s) => (SHARE[sport]?.[s.key] || 0) >= MAIN && !s.ready);
   const bad = mine.filter((s) => s.sore >= 2 || (s.sore && s.loaded));
   return { sport, call: bad.length ? "move" : mine.length ? "easy" : "go", mine: (bad.length ? bad : mine).map((s) => s.key), sore: mine.some((s) => s.sore), until: (bad.length ? bad : mine).reduce((d, s) => later(d, s.readyOn), null) };
@@ -72,7 +74,7 @@ export function judge(title, status) {
   const why = best.call === "go" ? (all.length > 1 && all.at(-1).call !== "go" ? `Kies ${NAMES[best.sport]}. Daarvoor ben je hersteld.` : "Je spieren zijn hersteld.")
     : best.call === "easy" ? `${best.sore ? `Je hebt nog wat spierpijn in je ${names}.` : `Je ${names} herstellen nog.`} Hou het bij 20 minuten, zo rustig dat je kunt praten.`
     : `Je hebt spierpijn in je ${names}. Rust helpt nu meer dan trainen.`;
-  return { ...best, why };
+  return { ...best, muscles: best.mine, why };
 }
 
 /**
@@ -81,16 +83,18 @@ export function judge(title, status) {
  */
 export function strengthAdvice(status, workouts, nextTitles, sleepMin, today) {
   if (sleepMin && sleepMin < 360) return { call: "rest", muscles: [], why: "Je sliep minder dan zes uur. Slaap eerst bij." };
-  const week = workouts.filter((w) => w.sport === "fitness" && w.day > addDays(today, -7) && w.day <= today);
+  // Vijf of tien minuten thuis telt niet als een hele krachttraining.
+  const week = workouts.filter((w) => w.sport === "fitness" && (w.minutes || 0) >= 20 && w.day > addDays(today, -7) && w.day <= today);
   if (week.some((w) => w.day === today)) return { call: "done", muscles: [], why: "Je deed vandaag al kracht." };
   if (week.length >= 2) return { call: "enough", muscles: [], why: "Al twee keer kracht deze week. Dat is genoeg naast je andere sport." };
   const legsSoon = nextTitles.some((t) => sportsIn(t).some((s) => ["running", "hockey", "cycling"].includes(s))), legsSore = status.some((s) => LEGS.includes(s.key) && s.sore), legsBusy = legsSoon || legsSore; // met zere benen ook geen andere beenoefening
+  const swimSoon = nextTitles.some((t) => sportsIn(t).includes("swimming")), SWIM = ["back", "shoulders"];
   const strength = {};
   workouts.filter((w) => w.sport === "fitness" && w.day <= today).forEach((w) => Object.keys(sharesOf(w)).forEach((m) => { strength[m] = later(strength[m], w.day); }));
-  const free = status.filter((s) => s.ready && !(legsBusy && LEGS.includes(s.key)))
+  const free = status.filter((s) => s.ready && !(legsBusy && LEGS.includes(s.key)) && !(swimSoon && SWIM.includes(s.key)))
     .map((s) => ({ key: s.key, at: strength[s.key] || "", i: PICK.indexOf(s.key) })).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i)).slice(0, 4).map((x) => x.key);
   if (free.length < 2) return { call: "rest", muscles: [], why: "Bijna alles is nog aan het herstellen. Een wandeling is genoeg." };
-  return { call: "train", muscles: free, why: `${legsSore ? "Je benen krijgen rust. " : legsSoon ? "Je benen heb je nodig voor je volgende training. " : ""}Doe 2 of 3 keer 8 tot 12: ${list(free.map((m) => EXERCISE[m]))}.` };
+  return { call: "train", muscles: free, why: `${legsSore ? "Je benen krijgen rust. " : legsSoon ? "Je benen heb je nodig voor je volgende training. " : ""}${swimSoon ? "Je schouders en rug bewaar je voor het zwemmen. " : ""}Doe 2 of 3 keer 8 tot 12: ${list(free.map((m) => EXERCISE[m]))}.` };
 }
 
 /** Eerste dag vanaf [from] waarop deze training past: zelfde tijd, niets eroverheen en geen andere sport. null = deze week niet. */
@@ -103,7 +107,7 @@ export function freeDay(event, from, events) {
   }
   return null;
 }
-const dayOf = (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Europe/Amsterdam" });
+export const dayOf = (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Europe/Amsterdam" });
 
 /** Alles voor het trainingskaartje en het trainingsscherm, uit de ruwe rijen. */
 export function trainingDay({ workouts, soreness, sleep = [] }, events, today) {
@@ -117,9 +121,9 @@ export function trainingDay({ workouts, soreness, sleep = [] }, events, today) {
     if (fixed && verdict.call === "move") return { event: e, call: "easy", why: `${verdict.why} Deze staat vast: warm lang op en stop als het pijn doet.` };
     return { event: e, ...verdict, to: verdict.call === "move" ? freeDay(e, verdict.until, events) : null };
   });
-  const soon = sport.filter((e) => { const d = dayOf(e.starts_at); return d === addDays(today, 1) || (d === today && !planned.some((p) => p.event.id === e.id && ["move", "done"].includes(p.call))); }).map((e) => e.title);
+  const soon = events.filter((e) => sport.includes(e) || (e.all_day && sportsIn(e.title).length)).filter((e) => { const d = dayOf(e.starts_at); return d === addDays(today, 1) || (d === today && !planned.some((p) => p.event.id === e.id && ["move", "done"].includes(p.call))); }).map((e) => e.title);
   // Waar je nu spierpijn van kunt hebben: de spieren van je laatste training, tot drie dagen terug.
   const latest = done.filter((w) => w.day >= addDays(today, -3) && w.day <= today).sort((a, b) => (a.day < b.day ? 1 : -1))[0];
   const tender = latest ? Object.entries(sharesOf(latest)).filter(([, v]) => v >= MAIN).map(([m]) => m) : [];
-  return { status, planned, legsSoon: soon.some((t) => sportsIn(t).some((s) => ["running", "hockey", "cycling"].includes(s))), strength: strengthAdvice(status, done, soon, sleepMin, today), latest, tender, said: soreness.some((x) => x.day === today && tender.includes(x.muscle)), made: done.find((w) => w.day === today && w.sport === "fitness" && w.origin === "manual") };
+  return { status, done, sleepMin, planned, restDay: events.some((e) => e.all_day && /rustdag/i.test(e.title) && dayOf(e.starts_at) === today), legsSoon: soon.some((t) => sportsIn(t).some((s) => ["running", "hockey", "cycling"].includes(s))), strength: strengthAdvice(status, done, soon, sleepMin, today), latest, tender, said: soreness.some((x) => x.day === today && tender.includes(x.muscle)), made: done.find((w) => w.day === today && w.sport === "fitness" && w.origin === "manual") };
 }

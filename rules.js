@@ -16,7 +16,7 @@ const NOT_SPENDING = new Set(["overboeking", "sparen", "terugontvangen", "onzeke
 const SALARY = /\b(salaris|loon|uitkering|toeslag|studiefinanciering)\b/i;
 
 export const whoOf = (t) => ((t.counterparty || "").trim() || (t.description || "").trim() || "Onbekend");
-const catOf = (t) => PURPOSE[t.purpose] ?? t.category ?? null;
+export const catOf = (t) => PURPOSE[t.purpose] ?? t.category ?? null;
 const keyOf = (t) => whoOf(t).toLowerCase();
 const firstWord = (t) => keyOf(t).split(/[ *.]/)[0];
 

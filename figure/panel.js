@@ -16,7 +16,7 @@ export function figurePanel(root, body, { move = null } = {}) {
   const canvas = root.querySelector("canvas"), tabs = root.querySelector(".fig-tabs"), text = root.querySelector(".fig-text"), play = root.querySelector("[data-play]");
   try { fig = createFigure(canvas, { move: at || "walk" }); } catch (e) { console.error(e); }
   if (!fig) root.querySelector(".fig-stage").innerHTML = `<p class="fig-none">Dit apparaat kan het mannetje niet tonen.</p>`;
-  const heatNow = () => (at ? Object.fromEntries(Object.entries(EXERCISES[at].use).map(([k, v]) => [k, v >= .8 ? 1 : v >= .5 ? .5 : .22])) : Object.fromEntries(body.status.map((s) => [s.key, s.heat])));
+  const heatNow = () => (at ? Object.fromEntries(Object.entries(EXERCISES[at].use).map(([k, v]) => [k, v >= .8 ? 1 : v >= .5 ? .5 : .22])) : Object.fromEntries(body.status.map((s) => [s.key, s.sore ? (s.sore > 1 ? -1 : -.6) : s.heat])));
 
   function draw() {
     tabs.innerHTML = [[null, "Mijn spieren"], ...ORDER.map((k) => [k, EXERCISES[k].name])].map(([k, n]) => { const f = k && fits(k, body).fit; return `<button data-move="${k || ""}" aria-pressed="${at === k}">${n}${f === "yes" ? `<i>past nu</i>` : ""}</button>`; }).join("");
@@ -32,13 +32,13 @@ export function figurePanel(root, body, { move = null } = {}) {
         <div><h4>Let op</h4><ul>${x.wrong.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>
         <p class="fig-sub">${x.partner ? "Vraag iemand om mee te kijken of gebruik veiligheidssteunen. " : ""}Begin licht. Stop bij scherpe pijn.</p>`;
     } else {
-      const hot = body.status.filter((s) => s.heat > 0).sort((a, b) => b.heat - a.heat);
-      canvas.setAttribute("aria-label", hot.length ? `Getrainde spieren: ${hot.map((s) => label(s.key).toLowerCase()).join(", ")}` : "Mannetje zonder getrainde spieren");
-      text.innerHTML = hot.length ? `<div class="fig-list">${hot.map((s) => `<div><i style="--h:${s.heat}"></i><b>${esc(label(s.key))}</b><span>${esc(s.note)}</span></div>`).join("")}</div><p class="fig-sub">Hoe roder, hoe zwaarder of korter geleden.</p>` : `<p class="fig-sub">Nog niets getraind de laatste dagen.</p>`;
+      const hot = body.status.filter((s) => s.sore || s.heat > 0).sort((a, b) => b.sore - a.sore || b.heat - a.heat), sore = hot.some((s) => s.sore), red = hot.some((s) => !s.sore);
+      canvas.setAttribute("aria-label", hot.length ? `Nog niet hersteld: ${hot.map((s) => label(s.key).toLowerCase()).join(", ")}` : "Mannetje: alle spieren zijn hersteld");
+      text.innerHTML = hot.length ? `<div class="fig-list">${hot.map((s) => `<div><i class="${s.sore ? "sore" : ""}" style="--h:${s.heat}"></i><b>${esc(label(s.key))}</b><span>${esc(s.note)}</span></div>`).join("")}</div><p class="fig-sub">${[sore && "Geel is spierpijn.", red && "Rood herstelt nog van een training. Hoe roder, hoe zwaarder of korter geleden.", body.fit && "Hoe vaker je sport, hoe sterker je mannetje."].filter(Boolean).join(" ")}</p>` : `<p class="fig-sub">Al je spieren zijn hersteld.</p>`;
     }
   }
   root.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => fig?.set({ view: [+b.dataset.view, .08] }); });
   play.onclick = () => { playing = !playing; fig?.set({ playing }); draw(); };
-  fig?.set({ heat: heatNow(), playing }); draw();
-  return { update(next) { body = next; fig?.set({ heat: heatNow() }); draw(); }, destroy() { fig?.destroy(); }, get move() { return at; }, get root() { return root; }, figure: fig };
+  fig?.set({ heat: heatNow(), playing, fit: body.fit }); draw();
+  return { update(next) { body = next; fig?.set({ heat: heatNow(), fit: body.fit }); draw(); }, destroy() { fig?.destroy(); }, get move() { return at; }, get root() { return root; }, figure: fig };
 }

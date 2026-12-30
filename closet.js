@@ -22,6 +22,7 @@ export function whenText(day, today) {
 }
 const says = (r) => { const who = r.author_name || "Iemand"; const t = r.liked === true ? `${who} vindt dit leuk` : r.liked === false ? `${who} vindt dit niet zo` : who; return r.body ? `${t}: ${r.body}` : t; };
 
+let room = null; // de 3D-kamer blijft bestaan zolang je op dit tabblad bent
 let tab = "aan", kind = "", owner = null;
 /** Je eigen kast bekijken zoals degene die je uitnodigde hem ziet. */
 let peek = false;
@@ -52,7 +53,7 @@ export function closetPage({ sb, demo, app, h, header, today, toast, onGuest, on
       sb.from("closet_reactions").select("author_id,author_name,kind,target,liked,body").eq("owner_id", owner).order("updated_at", { ascending: false }).limit(500),
     ]);
     if (state.error) throw state.error; if (reactions.error) throw reactions.error;
-    await pictures(sb, owner, state.data.data.garments.filter((g) => g.img).map((g) => g.img));
+    await pictures(sb, owner, state.data.data.garments.filter((g) => g.img).flatMap((g) => [g.img, g.back].filter(Boolean)));
     return { list, me, at, data: state.data.data, reactions: reactions.data };
   }
 
@@ -77,6 +78,7 @@ export function closetPage({ sb, demo, app, h, header, today, toast, onGuest, on
     };
     const own = seenByGuest ? s.at.name || "jou" : null;
     const views = {
+      kamer: () => `<div id="closet-room" class="closet-room"><div class="card empty">Je kamer wordt klaargezet</div></div>`,
       aan: () => days.length ? `<div class="closet-grid big">${[...days].sort((a, b) => b.day.localeCompare(a.day)).map((d) => `<div class="card">${look(d.items)}<div><b>${esc(whenText(d.day, today()))}</b><div class="sub">${esc(d.name)}${d.liked === true ? " · stond leuk" : d.liked === false ? " · stond niet zo" : ""}</div></div>${react("day", d.day)}</div>`).join("")}</div>` : `<div class="card"><div class="empty-note">Nog niets gedragen.</div></div>`,
       combi: () => outfits.length ? `<div class="closet-grid big">${outfits.map((o) => `<div class="card">${look(o.items)}<div><b>${esc(o.name)}</b><div class="sub">${o.times === 0 ? "Nog niet gedragen" : o.times === 1 ? "1 keer aan" : o.times + " keer aan"}</div></div>${react("outfit", o.id)}</div>`).join("")}</div>` : `<div class="card"><div class="empty-note">Nog geen combinaties.</div></div>`,
       kast: () => {
@@ -90,11 +92,18 @@ export function closetPage({ sb, demo, app, h, header, today, toast, onGuest, on
       : `<button class="link" data-peek>Zo ziet mama het</button>`;
     app.replaceChildren(h(`${peek ? swap : ""}${header(own ? `Kleding van ${own}` : "Kleding", own ? null : "#/meer")}
       ${s.list.length > 1 ? `<div class="chips">${s.list.map((c) => `<button class="chip" data-owner="${c.owner_id}" aria-pressed="${c.owner_id === s.at.owner_id}">${c.mine ? "Van mij" : esc(c.name)}</button>`).join("")}</div>` : ""}
-      <div class="seg page-seg">${[["aan", "Aangehad"], ["combi", "Combinaties"], ["kast", "Kast"]].map(([k, n]) => `<button data-t="${k}" aria-pressed="${tab === k}">${n}</button>`).join("")}</div>
+      <div class="seg page-seg">${[["kamer", "Kamer"], ["aan", "Aangehad"], ["combi", "Combinaties"], ["kast", "Kast"]].map(([k, n]) => `<button data-t="${k}" aria-pressed="${tab === k}">${n}</button>`).join("")}</div>
       ${views[tab]()}${peek ? "" : swap}${out}`));
     if (s.at.mine) document.getElementById("tabs").hidden = peek;
     app.querySelector("[data-peek]")?.addEventListener("click", () => { peek = !peek; draw(s); window.scrollTo(0, 0); });
     wire();
+    if (tab !== "kamer") { room?.destroy?.(); room = null; } else {
+      const link = (n) => n && (demo ? n : signed.get(owner + "/" + n)?.url), t = days.find((d) => d.day === today());
+      const list = garments.filter((g) => !g.gone && g.img && link(g.img)).map((g) => ({ ...g, img: link(g.img), back: link(g.back) })), spot = document.getElementById("closet-room");
+      // Hier kun je passen en combineren; wat je echt aandoet kies je op je telefoon.
+      import("./figure/wardrobe.js").then(({ wardrobe }) => { if (!spot.isConnected) return; room?.destroy?.(); spot.replaceChildren(); room = wardrobe(spot, { garments: list, wear: t?.items || [], me: {} }, {}); })
+        .catch((e) => { console.error(e); spot.innerHTML = `<div class="card empty">De kamer kan op dit apparaat niet getoond worden.</div>`; });
+    }
     app.querySelectorAll("[data-t]").forEach((b) => { b.onclick = () => { tab = b.dataset.t; draw(s); }; });
     app.querySelectorAll("[data-kind-pick]").forEach((b) => { b.onclick = () => { kind = b.dataset.kindPick; draw(s); }; });
     app.querySelectorAll("[data-owner]").forEach((b) => { b.onclick = async () => { owner = b.dataset.owner; try { draw(await read()); } catch (e) { console.error(e); toast("Laden lukte niet"); } }; });

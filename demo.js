@@ -11,7 +11,7 @@ for (let i = 14 * 24; i >= 0; i--) {
   readings.push({ at: at.toISOString(), import_t1: t1, import_t2: 0, gas_m3: gas });
 }
 // Getekende kleding, zodat het voorbeeld zonder foto's werkt.
-const cloth = (paths) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 120">${paths}</svg>`);
+const cloth = (paths) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="500" height="600" viewBox="0 0 100 120">${paths}</svg>`);
 const shirt = (c) => cloth(`<path d="M34 14q16 12 32 0l26 14-9 24-13-6v60H30V46l-13 6-9-24z" fill="${c}"/>`), pants = (c) => cloth(`<path d="M30 6h40l6 108H56L50 42l-6 72H24z" fill="${c}"/>`), shoes = (c) => cloth(`<path d="M8 78V54h14l22 18v12H8zM56 78V54h14l22 18v12H56z" fill="${c}"/>`);
 
 export const demoData = {
@@ -39,6 +39,11 @@ export const demoData = {
       { id: "t2", start_at: d(-6, 18), duration_min: 35, sport: "fitness", kind: "training", perceived_effort: 6, muscles: ["chest", "shoulders", "core"], origin: "manual" }],
     soreness: [], sleep: [{ end_at: d(0, 7), duration_min: 432 }],
   },
+  rewards: {
+    workouts: [[-1, "running", 40], [-3, "swimming", 45], [-6, "fitness", 35], [-8, "running", 50], [-10, "hockey", 90], [-11, "fitness", 30], [-15, "running", 40], [-17, "hockey", 90], [-18, "swimming", 40]].map(([n, sport, minutes]) => ({ day: day(n), sport, minutes })),
+    tasks: Array.from({ length: 22 }, (_, i) => day(-i)), promises: Array.from({ length: 8 }, (_, i) => ({ id: "c", day: day(-i) })), nights: Array.from({ length: 14 }, (_, i) => ({ day: day(-i), minutes: i % 5 ? 440 : 380 })),
+    money: [...[60, 55, 20, 62, 58, 60].map((v, i) => ({ day: day(-5 - 7 * i), amount: -v, category: "drugs" })), { day: day(0), amount: -12, category: "boodschappen" }, { day: day(-12), amount: -18, category: "uitgaan" }, { day: day(-26), amount: -90, category: "uitgaan" }],
+  },
   events: [
     { id: "s:1", series_id: "s", recurrence_id: d(0, 18, 30), title: "Rustig lopen (30 min, RPE 4-5)", kind: "sport", origin: "ai", starts_at: d(0, 18, 30), ends_at: d(0, 19), all_day: false },
     { id: "a", title: "Hockeytraining", starts_at: d(2, 19, 30), ends_at: d(2, 21), all_day: false, location_text: "Sportpark" },
@@ -47,6 +52,7 @@ export const demoData = {
     { id: "e", title: "Verjaardag Lisa", starts_at: d(-1, 0), ends_at: d(-1, 0), all_day: true },
     { id: "f", title: "Lunch met Tom", starts_at: d(-2, 12), ends_at: d(-2, 13, 30), all_day: false, location_text: "Centrum" },
     { id: "c", title: "Zwemmen", starts_at: d(3, 7), ends_at: d(3, 8), all_day: false },
+    { id: "g", title: "Fietsen 60 min", kind: "sport", origin: "manual", starts_at: d(1, 18), ends_at: d(1, 19), all_day: false },
   ],
   money: {
     accounts: [{ id: "x", name: "Betaalrekening", balance: 1843.12 }, { id: "y", name: "Gezamenlijk", balance: 612.4 }],

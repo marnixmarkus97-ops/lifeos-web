@@ -2,15 +2,19 @@
 // Het dagboek blijft op je telefoon: dat is versleuteld en wordt hier nooit geladen.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_CLIENT_ID } from "./config.js";
 import { demoData } from "./demo.js";
-import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isWeekly, KEPT, facts, totalOf, yearAhead } from "./course.js";
+import { COURSE_HABIT, TOTAL, areas, chapterDay, coursePlace, dayNumber, detailOf, doneToday, inARow, isDone, isMonthly, isWeekly, KEPT, facts, totalOf, yearAhead } from "./course.js";
 import * as notes from "./notes.js";
-import { monthReport, whoOf, occurrences, nextDue } from "./rules.js";
+import { catOf, monthReport, whoOf, occurrences, nextDue } from "./rules.js";
 import { taskKind, groupTasks, dueToday, homeOrder, onDay, mondayOf, addDays, layout, streakOf, focusYear, hasDate, isFixed, finalFrom, dated, yearPart, tripsOf, clashes, weekSteps } from "./home.js";
 import { openMenu, openTask, wireMenu, effortLabel } from "./taskmenu.js";
 import { MUSCLES, SORE, muscleNames, trainingDay } from "./training.js";
 import { closetPage } from "./closet.js";
+import { coachPage } from "./coach.js";
 import { housePart } from "./house.js";
 import { figurePanel } from "./figure/panel.js";
+import { fitness } from "./figure/fit.js";
+import { chooseCard } from "./choose.js";
+import { START as REWARDS_FROM, rewards, rewardsHtml } from "./rewards.js";
 
 const { createClient } = window.supabase; // supabase.js 2.49.1, zelf meegeleverd zodat er geen code van een andere site draait
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -113,11 +117,27 @@ const load = {
   async training() {
     if (DEMO) return demoData.training;
     const [workouts, soreness, sleep] = await Promise.all([
-      q(sb.from("workouts").select("id,start_at,duration_min,sport,kind,perceived_effort,muscles,origin").is("deleted_at", null).gte("start_at", new Date(addDays(today(), -42) + "T00:00:00").toISOString())),
+      q(sb.from("workouts").select("id,start_at,duration_min,sport,kind,perceived_effort,muscles,origin").is("deleted_at", null).gte("start_at", new Date(addDays(today(), -56) + "T00:00:00").toISOString())),
       q(sb.from("muscle_soreness").select("day,muscle,level").gte("day", addDays(today(), -10))),
       q(sb.from("sleep_records").select("end_at,duration_min").gte("end_at", new Date(today() + "T00:00:00").toISOString())).catch(() => []),
     ]);
     return { workouts, soreness, sleep };
+  },
+  /** Alles waar je punten mee haalt, vanaf het begin. Per duizend, want meer geeft de server niet in één keer. */
+  async rewards() {
+    if (DEMO) return { today: today(), ...demoData.rewards };
+    const from = new Date(REWARDS_FROM + "T00:00:00").toISOString(), money = addDays(REWARDS_FROM, -28);
+    const all = async (make) => { const out = []; for (let i = 0; ; i += 1000) { const l = await q(make().range(i, i + 999)); out.push(...l); if (l.length < 1000) return out; } };
+    const [workouts, tasks, logs, nights, tx] = await Promise.all([
+      all(() => sb.from("workouts").select("start_at,duration_min,sport,kind").is("deleted_at", null).gte("start_at", from).order("start_at").order("id")),
+      all(() => sb.from("tasks").select("completed_at").is("deleted_at", null).is("parent_task_id", null).eq("status", "done").gte("completed_at", from).order("completed_at").order("id")),
+      all(() => sb.from("habit_logs").select("habit_id,log_date,value").gte("log_date", REWARDS_FROM).gt("value", 0).order("log_date").order("habit_id")),
+      all(() => sb.from("sleep_records").select("end_at,duration_min").gte("end_at", from).order("end_at").order("id")),
+      all(() => sb.from("transactions").select("booked_on,amount,category,purpose").gte("booked_on", money).order("booked_on").order("id")),
+    ]);
+    const day = (iso) => dayKey(new Date(iso));
+    return { today: today(), workouts: workouts.filter((w) => w.kind !== "everyday" && w.sport !== "walking").map((w) => ({ day: day(w.start_at), sport: w.sport, minutes: w.duration_min || 0 })), tasks: tasks.map((t) => day(t.completed_at)),
+      promises: logs.map((l) => ({ id: l.habit_id, day: l.log_date })), nights: nights.map((n) => ({ day: day(n.end_at), minutes: n.duration_min || 0 })), money: tx.map((t) => ({ day: t.booked_on, amount: +t.amount, category: catOf(t) })) };
   },
   async shopping() {
     if (DEMO) return demoData.shopping;
@@ -161,12 +181,15 @@ const ROUTES = {
   meer: { label: "Meer", narrow: true, icon: svg('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>'), render: viewMore },
 };
 const ICONS = {
+  prestaties: svg('<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5a3.5 3.5 0 0 0 3.7 4M16 6h3.5a3.5 3.5 0 0 1-3.7 4M12 13v4M8.5 20h7M12 17c-1.500 0-2.500 1-2.500 3h5c0-2-1-3-2.500-3z"/>'),
   training: svg('<path d="M3 12h2M19 12h2M7 7v10M17 7v10M7 12h10"/>'),
   energie: svg('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'), boodschappen: svg('<path d="M3.5 5h2.2l2 10h9.6l2-7H6.4"/><circle cx="9.5" cy="19" r="1.2"/><circle cx="16" cy="19" r="1.2"/>'),
   kleding: svg('<path d="M12 8.5V7.6a2.1 2.1 0 1 0-2.1-2.1M12 8.5l8.3 6.2a1.3 1.3 0 0 1-.8 2.3h-15a1.3 1.3 0 0 1-.8-2.3z"/>'),
+  coach: svg('<path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500h-7l-4.500 3.500v-3.500H5A1.500 1.500 0 0 1 3.500 15V7A1.500 1.500 0 0 1 5 5.500z"/>'),
   uiterlijk: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/>'),
 };
-const SUB = { training: viewTraining, energie: viewEnergy, boodschappen: viewShopping, kleding: viewCloset, uiterlijk: viewLook };
+const SUB = {
+  coach: () => coachPage({ sb, demo: DEMO, app, h, esc, header, here: () => route() === "meer/coach" }), training: viewTraining, prestaties: viewRewards, energie: viewEnergy, boodschappen: viewShopping, kleding: viewCloset, uiterlijk: viewLook };
 
 // Wie alleen meekijkt in de kast van een ander heeft zelf geen gegevens: die ziet alleen de kledingpagina.
 let guest = DEMO ? new URLSearchParams(location.search).get("demo") === "mama" : localStorage.getItem("guest") === "1";
@@ -246,9 +269,9 @@ async function viewToday() {
     const todays = events.filter((e) => onDay(e, t));
     const move = d.training && trainingDay(d.training, events, t);
     const next = todays.find((e) => !e.all_day && new Date(e.ends_at) > new Date());
-    const n = counts(life), habits = life.habits.filter((x) => x.title !== COURSE_HABIT && x.title !== KEPT), daily = habits.filter((x) => !isWeekly(x)), water = habits.find(isWater);
+    const n = counts(life), habits = life.habits.filter((x) => x.title !== COURSE_HABIT && x.title !== KEPT), daily = habits.filter((x) => !isWeekly(x) && !isMonthly(x)), water = habits.find(isWater);
     const count = (x) => n.get(x.id + t) || 0;
-    const hits = (x) => life.logs.filter((l) => l.habit_id === x.id && l.log_date <= t && l.log_date > addDays(t, isWeekly(x) ? -7 : -1) && +l.value >= x.target_per_period).map((l) => l.log_date), ok = (x) => hits(x).length > 0;
+    const hits = (x) => life.logs.filter((l) => l.habit_id === x.id && l.log_date <= t && (isMonthly(x) ? l.log_date.slice(0, 7) === t.slice(0, 7) : l.log_date > addDays(t, isWeekly(x) ? -7 : -1)) && +l.value >= x.target_per_period).map((l) => l.log_date), ok = (x) => hits(x).length > 0;
     const doneN = d.done + daily.filter(ok).length, total = d.done + due.length + daily.length;
     const minutes = life.sleep.filter((x) => x.duration_min >= 60 && dayKey(x.end_at) === t).reduce((a, x) => a + x.duration_min, 0);
     const steps = life.steps.find((x) => dayKey(x.start_at) === t);
@@ -358,7 +381,7 @@ async function viewGoals() {
         const steps = life.habits.filter((x) => x.goal_id === g.id);
         return `<section><div class="card"><div class="head"><h2>${esc(g.title)}</h2><span class="sub">${left < 0 ? "voorbij" : left === 0 ? "vandaag" : `nog ${left} ${left === 1 ? "dag" : "dagen"}`}</span></div>
           ${part != null ? `<div><b style="font-size:1.7rem">${Math.floor(part * 100)}%</b> <span class="sub">${num(+g.current_value, 0)} van ${num(+g.target_value, 0)} ${esc(g.unit || "")}</span></div><div class="meter"><i style="width:${part * 100}%"></i></div>` : ""}
-          ${steps.length ? `<div>${steps.map((x) => { const s = isWeekly(x) ? inARow(x, { [x.id]: Object.fromEntries(byHabit.get(x.id) || []) }, t) : streakOf(byHabit.get(x.id) || new Map(), x.target_per_period, t), [one, more] = isWeekly(x) ? ["week", "weken"] : ["dag", "dagen"]; return `<div class="row"><div class="grow title">${esc(x.title)}</div><div class="when">${s ? `${s} ${s === 1 ? one : more} op rij` : "nog niet begonnen"}</div></div>`; }).join("")}</div>` : ""}
+          ${steps.length ? `<div>${steps.map((x) => { const s = isWeekly(x) || isMonthly(x) ? inARow(x, { [x.id]: Object.fromEntries(byHabit.get(x.id) || []) }, t) : streakOf(byHabit.get(x.id) || new Map(), x.target_per_period, t), [one, more] = isMonthly(x) ? ["maand", "maanden"] : isWeekly(x) ? ["week", "weken"] : ["dag", "dagen"]; return `<div class="row"><div class="grow title">${esc(x.title)}</div><div class="when">${s ? `${s} ${s === 1 ? one : more} op rij` : "nog niet begonnen"}</div></div>`; }).join("")}</div>` : ""}
           ${isFixed(g) ? "" : `<div class="goal-date"><label class="sub" for="d-${g.id}">Klaar op</label><input type="date" id="d-${g.id}" data-goal="${g.id}" min="${t}" value="${hasDate(g) ? esc(g.ends_on) : ""}"></div>`}
         </div></section>`; }).join("") || `<div class="card"><div class="empty-note">Nog geen doelen voor ${yearNow()}. Voeg ze toe op je telefoon.</div></div>`}</div>`));
     wireSteps(weeks, "goals", all);
@@ -739,7 +762,9 @@ function viewMore() {
   app.replaceChildren(h(`
     ${header("Meer")}
     <div class="grid">
+      ${tile("Coach", "Overleggen", "over je dag, doelen en geld", "#/meer/coach")}
       ${tile("Training", "Wat kan vandaag", "herstel en kracht", "#/meer/training")}
+      ${tile("Prestaties", "Je punten", "wat je haalde en wat eraan komt", "#/meer/prestaties")}
       ${tile("Energie", "Stroom en gas", "per dag, met kosten", "#/meer/energie")}
       ${tile("Boodschappen", "Lijst", "toevoegen en afvinken", "#/meer/boodschappen")}
       ${tile("Kleding", "Je kast", "combinaties en wat je aanhad", "#/meer/kleding")}
@@ -752,6 +777,14 @@ function viewMore() {
     </div>
   `));
   document.getElementById("out")?.addEventListener("click", signOut);
+}
+
+async function viewRewards() {
+  await withData("rewards", load.rewards, (x) => {
+    const page = rewardsHtml(rewards(x), today());
+    app.replaceChildren(h(`${header("Prestaties", "#/meer")}<div class="stack">${page.html}</div>`));
+    page.seen();
+  });
 }
 
 async function viewEnergy() {
@@ -812,19 +845,20 @@ async function viewShopping() {
 const weekday = (d) => (d === addDays(today(), 1) ? "morgen" : new Date(d + "T12:00:00").toLocaleDateString("nl-NL", { weekday: "long" }));
 const CALL = { go: "Trainen kan", easy: "Kort en rustig", move: "Vandaag niet", done: "Gedaan", rest: "Rust", enough: "Kracht is klaar", train: "Kracht past nu" };
 
-/** Wat kan je lijf vandaag, met één tik voor spierpijn. Dezelfde blokken op Vandaag en op het trainingsscherm. */
-function trainingCard(m, full = false) {
+/** Wat kan je lijf vandaag, met één tik voor spierpijn. Zelf kiezen doe je op het trainingsscherm. */
+function trainingCard(m) {
   const p = m.planned[0], s = m.strength, sore = m.tender.map((k) => m.status.find((x) => x.key === k)), level = Math.max(0, ...sore.map((x) => x.sore));
-  const strength = (!p || p.call === "move" || p.call === "done" || full) && (full || s.call === "train");
-  return `<div class="card train"><div class="head"><h2>Je training</h2>${full ? "" : `<a class="link" href="#/meer/training">Je spieren ›</a>`}</div>
+  const strength = (!p || p.call === "move" || p.call === "done") && s.call === "train";
+  if (m.restDay && !p) return `<div class="card train"><div class="head"><h2>Je training</h2><a class="link" href="#/meer/training">Kies zelf ›</a></div><div><b class="call">Rustdag</b><div>Je spieren worden sterker terwijl je rust.</div></div></div>`;
+  return `<div class="card train"><div class="head"><h2>Je training</h2><a class="link" href="#/meer/training">Kies zelf ›</a></div>
     ${p ? `<div><b class="call">${CALL[p.call]}</b><div class="sub">${esc(p.event.title)}, ${esc(time(p.event.starts_at))}</div><div>${esc(p.why)}</div></div>${p.to ? `<button class="btn" data-move>Zet op ${esc(weekday(p.to.day))}</button>` : ""}` : ""}
     ${strength ? `<div><b class="call">${p && s.call === "train" ? "Wel kracht voor" : CALL[s.call]}${s.call === "train" ? `${p ? " " : ": "}${esc(muscleNames(s.muscles))}` : ""}</b><div>${esc(s.why)}</div></div>${s.call === "train" ? `<button class="btn ghost" data-strength>Ik heb dit gedaan</button>` : m.made ? `<button class="link" data-unstrength>Toch niet gedaan</button>` : ""}` : !p ? `<div class="sub">${esc(s.why)}</div>` : ""}
-    ${m.tender.length && !full ? `<div class="field"><span>Spierpijn in je ${esc(muscleNames(m.tender))}?</span><div class="seg" role="group" aria-label="Spierpijn">${[0, 1, 2].map((l) => `<button data-sore="${l}" aria-pressed="${m.said ? Math.min(level, 2) === l : level > 0 && Math.min(level, 2) === l}">${SORE[l]}</button>`).join("")}</div></div>` : ""}</div>`;
+    ${m.tender.length ? `<div class="field"><span>Spierpijn in je ${esc(muscleNames(m.tender))}?</span><div class="seg" role="group" aria-label="Spierpijn">${[0, 1, 2].map((l) => `<button data-sore="${l}" aria-pressed="${m.said ? Math.min(level, 2) === l : level > 0 && Math.min(level, 2) === l}">${SORE[l]}</button>`).join("")}</div></div>` : ""}</div>`;
 }
 
 /** raw = { workouts, soreness }; data = wat er op het scherm staat en de afspraken bevat. */
-function wireTraining(m, raw, data) {
-  const t = today(), events = data.events;
+function wireTraining(m, raw, data, choose) {
+  const t = today();
   const keep = async (change, undo, save) => {
     change(); redraw();
     try { await queue(async () => { if (!DEMO) await save(); }); } catch (e) { console.error(e); undo(); redraw(); toast("Opslaan lukte niet"); }
@@ -843,6 +877,12 @@ function wireTraining(m, raw, data) {
     const end = new Date(), w = { id: crypto.randomUUID(), sport: "fitness", kind: "training", start_at: new Date(end - 30 * 6e4).toISOString(), end_at: end.toISOString(), duration_min: 30, perceived_effort: 6, muscles: m.strength.muscles, origin: "manual" };
     keep(() => raw.workouts.push(w), () => { raw.workouts = raw.workouts.filter((x) => x !== w); }, () => q(sb.from("workouts").insert(w)));
   });
+  choose?.({ keep, redraw, weekday,
+    create: (e) => q(sb.from("events").insert({ ...e, timezone: "Europe/Amsterdam" })),
+    // De opslag werkt met de oude stand; een los gemaakte keer uit een reeks krijgt daarna zijn eigen nummer.
+    move: async (copy, old, next, shownEvent) => { await moveEvent(copy, old, next); shownEvent.id = copy.id; },
+    drop: (e) => q(sb.from("events").update(e.series_id ? { is_cancelled: true } : { deleted_at: new Date().toISOString() }).eq("id", e.id)),
+    log: (w) => keep(() => raw.workouts.push(w), () => { raw.workouts = raw.workouts.filter((y) => y !== w); }, () => q(sb.from("workouts").insert(w))) });
   app.querySelector("[data-unstrength]")?.addEventListener("click", () => {
     const old = raw.workouts;
     keep(() => { raw.workouts = old.filter((x) => x.id !== m.made.id); }, () => { raw.workouts = old; }, () => q(sb.from("workouts").update({ deleted_at: new Date().toISOString() }).eq("id", m.made.id)));
@@ -865,19 +905,20 @@ async function moveEvent(e, old, next) {
 
 let figure = null; // één mannetje dat blijft bestaan, ook als het scherm ververst
 async function viewTraining() {
-  await withData("training", async () => { const [training, events] = await Promise.all([load.training(), load.events(8)]); return { training, events }; }, (d) => {
+  await withData("training", async () => { const [training, events] = await Promise.all([load.training(), load.events(14)]); return { training, events }; }, (d) => {
     const t = today(), m = trainingDay(d.training, d.events, t);
     const how = (s) => [s.sore ? "Spierpijn" : s.ready ? "Hersteld" : "Herstelt", s.ready ? "" : `weer goed ${s.readyOn <= t ? "vandaag" : weekday(s.readyOn)}`].filter(Boolean).join(", ");
+    let tools = null; // komt van wireTraining, zodat bewaren en terugdraaien overal gelijk gaat
+    const card = chooseCard(m, d, t, { weekday, keep: (...a) => tools.keep(...a), redraw, create: (e) => tools.create(e), move: (...a) => tools.move(...a), drop: (e) => tools.drop(e), log: (w) => tools.log(w) });
     const last = (s) => (s.last ? `${s.last === t ? "vandaag" : s.last === addDays(t, -1) ? "gisteren" : dayText(s.last)} getraind` : "lang niet getraind");
     app.replaceChildren(h(`
       ${header("Training", "#/meer")}
-      <section class="card"><div id="figure"></div></section>
-      <div class="cols"><div class="card"><h2>Je spieren</h2><div>${[...m.status].sort((a, b) => a.ready - b.ready || b.sore - a.sore).map((s) => `<div class="muscle"><i class="${s.sore ? "sore" : s.ready ? "ready" : "busy"}"></i><div class="grow"><b>${esc(MUSCLES[s.key][0].toUpperCase() + MUSCLES[s.key].slice(1))}</b><div class="sub">${esc(how(s))} · ${esc(last(s))}</div></div><div class="seg" role="group" aria-label="Spierpijn in ${esc(MUSCLES[s.key])}">${SORE.slice(0, 3).map((n, l) => `<button data-muscle="${s.key}" data-sore="${l}" aria-pressed="${Math.min(2, s.sore) === l}">${n}</button>`).join("")}</div></div>`).join("")}</div></div>
-      <div class="stack">${trainingCard(m, true)}</div></div>`));
-    const body = { status: m.status.map((s) => ({ ...s, note: [s.last && last(s), s.sore ? "spierpijn" : ""].filter(Boolean).join(", ") })), call: m.strength.call, legsSoon: m.legsSoon };
+      <div class="cols even">${card.html}<section class="card"><div id="figure"></div></section></div>
+      <div class="card"><h2>Je spieren</h2><div class="muscles">${[...m.status].sort((a, b) => a.ready - b.ready || b.sore - a.sore).map((s) => `<div class="muscle"><i class="${s.sore ? "sore" : s.ready ? "ready" : "busy"}"></i><div class="grow"><b>${esc(MUSCLES[s.key][0].toUpperCase() + MUSCLES[s.key].slice(1))}</b><div class="sub">${esc(how(s))} · ${esc(last(s))}</div></div><div class="seg" role="group" aria-label="Spierpijn in ${esc(MUSCLES[s.key])}">${SORE.slice(0, 3).map((n, l) => `<button data-muscle="${s.key}" data-sore="${l}" aria-pressed="${Math.min(2, s.sore) === l}">${n}</button>`).join("")}</div></div>`).join("")}</div></div>`));
+    const body = { status: m.status.map((s) => ({ ...s, note: [s.sore ? `${["", "beetje", "flinke", "veel"][s.sore]} spierpijn` : "", s.last && last(s)].filter(Boolean).join(", ") })), call: m.strength.call, legsSoon: m.legsSoon, fit: fitness(m.done.map((w) => ({ date: w.day, minutes: w.minutes, effort: w.rpe })), t) };
     const spot = document.getElementById("figure");
-    if (figure) { spot.replaceWith(figure.root); figure.update(body); } else { spot.classList.add("wide"); figure = figurePanel(spot, body); }
-    wireTraining(m, d.training, d);
+    if (figure) { spot.replaceWith(figure.root); figure.update(body); } else figure = figurePanel(spot, body);
+    wireTraining(m, d.training, d, (t) => { tools = t; }); card.wire(app);
   });
 }
 
@@ -957,7 +998,7 @@ function drawTabs(r) {
   const [top, sub] = r.split("/"), at = (on) => (on ? 'aria-current="page"' : "");
   tabs.hidden = false;
   tabs.replaceChildren(h(`<div class="name">LifeOS</div>` + Object.entries(ROUTES).map(([k, v]) => `<a href="#/${k}" ${v.narrow ? 'class="narrow"' : ""} ${at(k === top)}>${v.icon}${v.label}</a>`).join("")
-    + [["training", "Training"], ["energie", "Energie"], ["boodschappen", "Boodschappen"], ["kleding", "Kleding"], ["uiterlijk", "Uiterlijk"]].map(([k, n]) => `<a class="wide" href="#/meer/${k}" ${at(top === "meer" && sub === k)}>${ICONS[k]}${n}</a>`).join("")
+    + [["coach", "Coach"], ["training", "Training"], ["prestaties", "Prestaties"], ["energie", "Energie"], ["boodschappen", "Boodschappen"], ["kleding", "Kleding"], ["uiterlijk", "Uiterlijk"]].map(([k, n]) => `<a class="wide" href="#/meer/${k}" ${at(top === "meer" && sub === k)}>${ICONS[k]}${n}</a>`).join("")
     + (DEMO ? "" : `<a class="wide" href="#/meer" ${at(r === "meer")} style="margin-top:auto">${ROUTES.meer.icon}Meer</a>`)));
 }
 

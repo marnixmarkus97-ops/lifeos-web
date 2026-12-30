@@ -3,6 +3,8 @@
 // 2. Een oefening beschrijft alleen romp, handen, voeten en stang; ellebogen en knieën volgen uit de botlengtes, dus voeten glijden niet en armen rekken niet uit.
 // Dezelfde code draait op de computer en, in een webvenster, op de telefoon.
 
+import { grow, START } from "./fit.js";
+
 // ---------- rekenen ----------
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = (a) => Math.sqrt(dot(a, a)), norm = (a) => mul(a, 1 / (len(a) || 1));
@@ -39,7 +41,7 @@ const BASE = [
 ];
 const G = Object.fromEntries(GROUPS.map((g, i) => [g, i])), armAt = (t, off) => along(SHOULDER, ELBOW, t, off), foreAt = (t, off) => along(ELBOW, WRIST, t, off);
 const MUSCLE = [
-  egg(2, [.076, 1.355, .054], [.082, .058, .046], G.chest), egg(2, [.088, 1.4, .044], [.084, .045, .04], G.chest),
+  egg(2, [.08, 1.378, .044], [.09, .072, .047], G.chest),
   egg(4, [.212, 1.43, .012], [.051, .076, .053], G.shoulders), egg(4, [.204, 1.433, -.03], [.05, .066, .042], G.shoulders),
   belly(4, G.arms, armAt(.25, [0, 0, .02]), armAt(.95, [0, 0, .016]), .035), belly(4, G.arms, armAt(.2, [.008, 0, -.024]), armAt(.92, [.004, 0, -.018]), .036),
   belly(6, G.arms, foreAt(.0, [.01, 0, .01]), foreAt(.72, [0, 0, .006]), .034), belly(6, G.arms, foreAt(.02, [-.01, 0, -.01]), foreAt(.65, [0, 0, -.004]), .031),
@@ -230,7 +232,7 @@ if(shadow>.5){s=vec3(s.x-s.y*.22,.002,s.z-s.y*.16);}P=s;H=h;Mu=m;gl_Position=V*v
 const FS = `precision mediump float;varying vec3 N,P;varying float H,Mu;uniform vec3 eye,base,key,fill;uniform highp float shadow;uniform float prop;
 void main(){if(shadow>.5){float f=1.-smoothstep(.5,1.15,length(P.xz));gl_FragColor=vec4(0.,0.,0.,.34*f);return;}
 vec3 n=normalize(N),e=normalize(eye-P);vec3 c=prop>.5?vec3(Mu)*vec3(.95,.98,1.05):mix(base*.8,base,Mu);
-if(prop<.5)c=mix(c,mix(vec3(.93,.45,.36),vec3(.9,.1,.09),smoothstep(.15,.85,H)),smoothstep(0.,.3,H)*(.55+.45*H));
+if(prop<.5){float a=abs(H);c=mix(c,H<0.?vec3(1.,.66,.1):mix(vec3(.93,.45,.36),vec3(.9,.1,.09),smoothstep(.15,.85,H)),smoothstep(0.,.3,a)*(.55+.45*a));} // onder nul is spierpijn: geel
 float k=max(dot(n,key),0.),f=max(dot(n,fill),0.),u=.5+.5*n.y,r=pow(1.-max(dot(n,e),0.),3.);
 vec3 l=c*(.3+.26*u+.62*k+.2*f)+vec3(.5,.62,.6)*r*.28+vec3(1.)*pow(max(dot(n,normalize(e+key)),0.),36.)*(prop>.5?.25:.1);
 gl_FragColor=vec4(l,1.);}`;
@@ -249,7 +251,7 @@ export function createFigure(canvas, start = {}) {
     prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(prog)); gl.useProgram(prog);
     U = Object.fromEntries(["B", "V", "shadow", "eye", "base", "prop", "key", "fill"].map((k) => [k, gl.getUniformLocation(prog, k)]));
     const load = (m) => { const make = (d, t = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(t, b); gl.bufferData(t, d, gl.STATIC_DRAW); return b; }; return { m, n: m.tri.length, tri: make(m.tri, gl.ELEMENT_ARRAY_BUFFER), at: { p: [make(m.pos), 3], n: [make(m.nor), 3], b: [make(m.bone), 4], w: [make(m.wt), 4], m: [make(m.part), 1], h: [make(new Float32Array(m.count)), 1] } }; };
-    meshes = { body: load(bodyMesh()), bar: load(solid(BAR)), bench: load(solid(BENCH)) }; dirtyHeat = true;
+    meshes = { body: load({ ...bodyMesh(), pos: grow(bodyMesh().pos, state.fit ?? START) }), bar: load(solid(BAR)), bench: load(solid(BENCH)) }; dirtyHeat = true;
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
   const draw = (mesh, M) => {
@@ -286,6 +288,7 @@ export function createFigure(canvas, start = {}) {
   function set(next) {
     const other = next.move && next.move !== state.move;
     if (next.heat) dirtyHeat = true;
+    if (next.fit != null && next.fit !== state.fit && meshes) { gl.bindBuffer(gl.ARRAY_BUFFER, meshes.body.at.p[0]); gl.bufferData(gl.ARRAY_BUFFER, grow(bodyMesh().pos, next.fit), gl.STATIC_DRAW); }
     if (next.playing) state.frozen = false;
     state = { ...state, ...next }; if (other || next.move) { [yaw, tilt] = MOVES[state.move].view; clock = 0; if (!state.playing) state.frozen = true; }
     if (next.view) { [yaw, tilt] = next.view; state.spin = false; }
@@ -305,3 +308,6 @@ export function createFigure(canvas, start = {}) {
     destroy() { gone = true; cancelAnimationFrame(raf); eyeOn.disconnect(); size.disconnect(); document.removeEventListener("visibilitychange", wake); calm.removeEventListener("change", quiet); gl.getExtension("WEBGL_lose_context")?.loseContext(); },
   };
 }
+
+// Voor de kledingkast (clothes3d.js): hetzelfde lichaam, zodat kleding precies past.
+export { shape, melt, BASE, MUSCLE, SHOULDER, ELBOW, WRIST, HIP, KNEE, ANKLE, UPPER, FORE };

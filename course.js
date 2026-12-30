@@ -88,15 +88,20 @@ const score = (parts) => { const m = mean(parts.filter((p) => p != null)); retur
 /** Telt alleen op dagen waarop je antwoord gaf: 1 is nagekomen, 0 niet. */
 export const KEPT = "Afspraken nagekomen";
 export const isWeekly = (h) => /FREQ=WEEKLY/.test(h.rrule || "");
+export const isMonthly = (h) => /FREQ=MONTHLY/.test(h.rrule || "");
+/** De eerste dag van de maand van [d], [back] maanden terug; en of er in die maand een keer is afgevinkt. */
+const monthStart = (d, back = 0) => { const t = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1 - back, 1)); return t.toISOString().slice(0, 10); };
+const monthHit = (h, counts, first) => Object.keys(counts[h.id] || {}).some((d) => d.slice(0, 7) === first.slice(0, 7) && hitOn(h, counts, d));
 const hitOn = (h, counts, d) => (counts[h.id]?.[d] || 0) >= h.target_per_period;
 /** Gedaan voor nu: vandaag, of bij iets wekelijks ergens in de laatste zeven dagen. */
-export const isDone = (h, counts, today) => (isWeekly(h) ? week(today).some((d) => hitOn(h, counts, d)) : hitOn(h, counts, today));
+export const isDone = (h, counts, today) => (isMonthly(h) ? monthHit(h, counts, today) : isWeekly(h) ? week(today).some((d) => hitOn(h, counts, d)) : hitOn(h, counts, today));
 
 /** Zeven dagen of vier weken, oud naar nieuw; null telt niet mee. Zelfde regels als Promises.kt. */
 function promiseDots(h, counts, end, today, dayKey) {
   const days = week(end).reverse(), since = h.created_at ? dayKey(h.created_at) : null;
   if (h.title === KEPT) return days.map((d) => (counts[h.id]?.[d] == null ? null : hitOn(h, counts, d)));
   if (isWeekly(h)) return [3, 2, 1, 0].map((w) => { const last = addDays(end, -7 * w); return week(last).some((d) => hitOn(h, counts, d)) ? true : (since ?? today) > addDays(last, -7) ? null : false; });
+  if (isMonthly(h)) return [2, 1, 0].map((n) => { const first = monthStart(end, n); return monthHit(h, counts, first) ? true : (since ?? today) > first || (n === 0 && first.slice(0, 7) === today.slice(0, 7)) ? null : false; });
   return days.map((d) => (since && since > d ? null : hitOn(h, counts, d) ? true : d === today ? null : false));
 }
 function promiseRate(h, counts, end, today, dayKey) {
@@ -108,6 +113,7 @@ const discipline = (habits, counts, end, today, dayKey) => mean(habits.map((h) =
 
 /** Dagen of weken op rij. */
 export function inARow(h, counts, today) {
+  if (isMonthly(h)) { let n = 0, back = monthHit(h, counts, monthStart(today)) ? 0 : 1; while (monthHit(h, counts, monthStart(today, back))) { n++; back++; } return n; }
   const step = isWeekly(h) ? 7 : 1, ok = (d) => (isWeekly(h) ? week(d).some((x) => hitOn(h, counts, x)) : hitOn(h, counts, d));
   let end = ok(today) ? today : addDays(today, -step), n = 0;
   while (ok(end)) { n++; end = addDays(end, -step); }
@@ -117,13 +123,14 @@ const dotText = (dots) => (dots.every((x) => x == null) ? "begint nu" : `${dots.
 
 function disciplineBlocks(habits, counts, today, dayKey) {
   const rows = (l) => l.map((h) => { const dots = promiseDots(h, counts, today, today, dayKey); return [h.title, dotText(dots), null, dots]; });
-  const kept = habits.filter((h) => h.title === KEPT), rest = habits.filter((h) => h.title !== KEPT), weekly = rest.filter(isWeekly), daily = rest.filter((h) => !isWeekly(h));
+  const kept = habits.filter((h) => h.title === KEPT), rest = habits.filter((h) => h.title !== KEPT), weekly = rest.filter(isWeekly), monthly = rest.filter(isMonthly), daily = rest.filter((h) => !isWeekly(h) && !isMonthly(h));
   return [
     daily.length && { title: "Elke dag", rows: rows(daily), note: "De laatste zeven dagen. Vandaag telt pas mee als het gelukt is." },
     weekly.length && { title: "Elke week", rows: rows(weekly), note: "De laatste vier weken. Eén keer in zeven dagen is genoeg." },
+    monthly.length && { title: "Elke maand", rows: rows(monthly), note: "De laatste drie maanden. Eén keer per maand is genoeg." },
     kept.length && { title: "Afspraken", rows: rows(kept), note: "Alleen dagen waarop je antwoord gaf tellen mee." },
-    rest.length && { title: "Op de lange termijn", rows: [...daily, ...weekly].map((h) => {
-      const n = inARow(h, counts, today), to = (isWeekly(h) ? [4, 12] : [7, 30, 90]).find((x) => x > n), unit = isWeekly(h) ? "weken" : "dagen";
+    rest.length && { title: "Op de lange termijn", rows: [...daily, ...weekly, ...monthly].map((h) => {
+      const n = inARow(h, counts, today), to = (isMonthly(h) ? [3, 12] : isWeekly(h) ? [4, 12] : [7, 30, 90]).find((x) => x > n), unit = isMonthly(h) ? "maanden" : isWeekly(h) ? "weken" : "dagen";
       return [h.title, to ? `${n} van ${to} ${unit} op rij` : `${n} ${unit} op rij`, Math.min(1, n / (to ?? n))];
     }), note: "Eerst een week volhouden, dan een maand, dan drie maanden. Dit telt niet mee in je percentage; een keer missen is geen ramp." },
   ].filter(Boolean);
@@ -229,7 +236,7 @@ export function areas(f, habits, counts, goals, today, dayKey) {
   const steady = {
     name: "Discipline", percent: now == null ? null : pct(now), change: now != null && was != null ? pct(now) - pct(was) : null,
     how: now == null ? "Nog niet gemeten. Dit begint met je eerste opdracht." : counted === 1 ? "Zo vaak deed je wat je jezelf beloofde." : `Zo vaak deed je de ${counted} dingen die je jezelf beloofde.`,
-    lift: left ? `Nog te doen ${isWeekly(left) ? "deze week" : "vandaag"}: ${left.title.toLowerCase()}.` : now == null ? "Doe de opdracht van vandaag." : "Vandaag heb je alles gedaan wat je beloofde.",
+    lift: left ? `Nog te doen ${isMonthly(left) ? "deze maand" : isWeekly(left) ? "deze week" : "vandaag"}: ${left.title.toLowerCase()}.` : now == null ? "Doe de opdracht van vandaag." : "Vandaag heb je alles gedaan wat je beloofde.",
   };
 
   const months = f.balance != null && f.monthlySpent > 0 ? Math.max(0, f.balance / f.monthlySpent) : null;
