@@ -20,6 +20,17 @@ async function shrink(file) {
   const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.85);
 }
+/** Een link van Marktplaats, Zalando of een andere winkel; uit een gedeeld bericht halen we zelf het adres. */
+async function fromLink(text) {
+  const url = /https:\/\/\S+/.exec(String(text ?? ""))?.[0];
+  if (!url) return alert("Ik zie geen link. Kopieer de link van het kledingstuk en plak hem in het vak.");
+  app.innerHTML = "<p>Even wachten, de foto wordt opgehaald…</p>";
+  try {
+    const { image } = await call("link", { url });
+    waiting = await shrink(await (await fetch(image)).blob());
+  } catch { alert("Bij deze link kan ik geen foto ophalen. Maak een schermafbeelding van het kledingstuk en tik op 'Foto toevoegen'."); }
+  draw(); scrollTo(0, 0);
+}
 async function choose(file) {
   if (!file?.type.startsWith("image/")) return;
   try { waiting = await shrink(file); draw(); scrollTo(0, 0); } catch { alert("Deze foto kan ik niet openen. Probeer een andere."); }
@@ -50,9 +61,12 @@ function draw() {
       <div class="row"><button data-like="1" aria-pressed="${now.liked === true}">👍 Leuk</button><button data-like="0" aria-pressed="${now.liked === false}">👎 Niet leuk</button></div>
       <button class="big plain" data-drop>Deze foto weggooien</button></div>` : ""}
     <h2>Zelf iets gezien?</h2>
-    <p>Heb je op internet iets leuks gezien? Maak er een foto of schermafbeelding van en tik op de blauwe knop.</p>
+    <p>Zie je iets leuks op Marktplaats, Zalando of een andere website? Kopieer de link, plak hem hieronder en tik op <b>Laat zien</b>.</p>
+    <form data-link><input type="text" inputmode="url" autocomplete="off" placeholder="Plak hier de link" aria-label="Plak hier de link"><button class="big">Laat zien</button></form>
+    <p>Heb je al een foto of schermafbeelding? Tik dan hier.</p>
     <label class="add">📷 Foto toevoegen<input type="file" accept="image/*" hidden></label>
     ${data.finds.length ? `<p>Eerder toegevoegd. Tik op een foto om hem te passen.</p><div class="grid">${data.finds.map((f) => `<button class="pick" data-id="${esc(f.id)}" aria-pressed="${f.id === shown}" aria-label="Toegevoegde foto"><img src="${esc(f.url)}" alt="">${f.liked === true ? "👍" : f.liked === false ? "👎" : ""}</button>`).join("")}</div>` : ""}`;
+  app.querySelector("[data-link]").onsubmit = (e) => { e.preventDefault(); fromLink(e.target.querySelector("input").value); };
   app.querySelector("input[type=file]").onchange = (e) => choose(e.target.files[0]);
   app.querySelectorAll("[data-id]").forEach((b) => { b.onclick = () => { shown = b.dataset.id; draw(); scrollTo(0, 0); }; });
   app.querySelectorAll("[data-like]").forEach((b) => { b.onclick = async () => {
@@ -74,7 +88,7 @@ function draw() {
   }).catch((e) => { console.error(e); spot.textContent = "Het mannetje kan op dit apparaat niet getoond worden."; });
 }
 
-addEventListener("paste", (e) => choose(e.clipboardData?.files[0])); // op de computer: plaatje kopiëren en plakken
+addEventListener("paste", (e) => { const file = e.clipboardData?.files[0]; if (file) choose(file); }); // op de computer: plaatje kopiëren en plakken
 addEventListener("hashchange", () => location.reload());
 try { data = await call("read"); draw(); }
 catch (e) { app.textContent = e.message === "ended" ? "Deze link werkt niet (meer). Vraag om een nieuwe." : "Laden lukte niet. Sluit deze pagina en tik nog eens op de link."; }
