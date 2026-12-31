@@ -50,6 +50,30 @@ function ask() {
   }; });
 }
 
+/** Een winkelfoto heeft een effen achtergrond; het mannetje heeft alleen het kledingstuk zelf nodig. */
+const cuts = new Map(); // id -> foto zonder achtergrond
+async function cutout(url) {
+  const img = await createImageBitmap(await (await fetch(url)).blob()), W = img.width, H = img.height;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  const pic = x.getImageData(0, 0, W, H), d = pic.data, near = (i, rgb) => Math.abs(d[i] - rgb[0]) + Math.abs(d[i + 1] - rgb[1]) + Math.abs(d[i + 2] - rgb[2]) < 24;
+  const corners = [0, W - 1, W * (H - 1), W * H - 1].map((p) => [d[p * 4], d[p * 4 + 1], d[p * 4 + 2]]);
+  const bg = corners.find((a) => corners.filter((b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 24).length >= 3);
+  if (!bg) return url; // drukke foto: niets weghalen
+  const seen = new Uint8Array(W * H), todo = [];
+  const add = (p) => { if (!seen[p] && near(p * 4, bg)) { seen[p] = 1; todo.push(p); } };
+  for (let i = 0; i < W; i++) { add(i); add(W * (H - 1) + i); }
+  for (let j = 0; j < H; j++) { add(W * j); add(W * j + W - 1); }
+  let gone = 0;
+  while (todo.length) {
+    const p = todo.pop(); d[p * 4 + 3] = 0; gone++;
+    if (p % W) add(p - 1); if (p % W < W - 1) add(p + 1); if (p >= W) add(p - W); if (p < W * (H - 1)) add(p + W);
+  }
+  if (gone > W * H * 0.97) return url; // wit kledingstuk op wit: liever de hele foto
+  x.putImageData(pic, 0, 0);
+  return c.toDataURL("image/png");
+}
+
 function draw() {
   room?.destroy?.(); room = null;
   if (waiting) return ask();
@@ -80,10 +104,14 @@ function draw() {
 
   // Dezelfde 3D-kamer als in de app, alleen om te passen; er wordt niets bewaard.
   const spot = document.getElementById("room"), type = (k) => KINDS.find(([x]) => x === k)?.[2];
-  const garments = [...data.garments.map((g) => ({ ...g, img: g.url })), ...data.finds.map((f) => ({ id: f.id, name: "Van internet", kind: type(f.kind), img: f.url }))];
-  import("../figure/wardrobe.js").then(({ wardrobe }) => {
+  import("../figure/wardrobe.js").then(async ({ wardrobe }) => {
+    await Promise.all(data.finds.filter((f) => !cuts.has(f.id)).map(async (f) => cuts.set(f.id, await cutout(f.url).catch(() => f.url))));
     if (!spot.isConnected) return;
-    spot.replaceChildren(); room = wardrobe(spot, { garments, wear: now ? [now.id] : [], me: {} }, {});
+    const garments = [...data.garments.map((g) => ({ ...g, img: g.url })), ...data.finds.map((f) => ({ id: f.id, name: "Van internet", kind: type(f.kind), img: cuts.get(f.id) }))];
+    // Hij begint aangekleed; een gekozen foto vervangt het stuk van dezelfde soort.
+    const skip = now ? type(now.kind) : "";
+    const wear = ["top", "bottom", "shoes"].filter((k) => k !== skip).map((k) => data.garments.find((g) => g.url && !g.dirty && g.kind === k)?.id).filter(Boolean);
+    spot.replaceChildren(); room = wardrobe(spot, { garments, wear: now ? [...wear, now.id] : wear, me: {} }, {});
   }).catch((e) => { console.error(e); spot.textContent = "Het mannetje kan op dit apparaat niet getoond worden."; });
 }
 
