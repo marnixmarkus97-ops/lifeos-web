@@ -1,10 +1,9 @@
 // Kledingkast via een kijklink. Wat achter # staat is de sleutel; die gaat niet mee in het adres naar de server.
 import { SUPABASE_URL } from "../config.js";
 const app = document.getElementById("app"), token = location.hash.slice(1);
-const ROWS = [["boven", "Boven", ["knit", "top"]], ["onder", "Broek", ["bottom"]], ["schoenen", "Schoenen", ["shoes"]], ["erbij", "Jas of erbij", ["jacket", "other"]]];
+const KINDS = [["boven", "Trui of shirt", "top"], ["onder", "Broek", "bottom"], ["schoenen", "Schoenen", "shoes"], ["erbij", "Jas", "jacket"]];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-let data = null, row = "boven", waiting = null; // waiting: gekozen foto die nog een soort nodig heeft
-const pick = {};
+let data = null, room = null, waiting = null, shown = null; // waiting: gekozen foto; shown: toegevoegde foto die het mannetje nu aanheeft
 
 async function call(action, extra = {}) {
   const r = await fetch(`${SUPABASE_URL}/functions/v1/closet-link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action, ...extra }) });
@@ -23,49 +22,59 @@ async function shrink(file) {
 }
 async function choose(file) {
   if (!file?.type.startsWith("image/")) return;
-  try { waiting = await shrink(file); draw(); scrollTo(0, 0); } catch { alert("Deze foto kan ik niet openen."); }
+  try { waiting = await shrink(file); draw(); scrollTo(0, 0); } catch { alert("Deze foto kan ik niet openen. Probeer een andere."); }
+}
+
+function ask() {
+  app.innerHTML = `<h1>Wat staat er op de foto?</h1><div class="look"><img src="${waiting}" alt="Jouw foto"></div>
+    <p>Tik op het goede woord.</p>
+    ${KINDS.map(([k, n]) => `<button class="big" data-kind="${k}">${n}</button>`).join("")}
+    <button class="big plain" data-kind="">Stoppen, niet bewaren</button>`;
+  app.querySelectorAll("[data-kind]").forEach((b) => { b.onclick = async () => {
+    const image = waiting, kind = b.dataset.kind; waiting = null;
+    if (!kind) return draw();
+    app.innerHTML = "<p>Even wachten, de foto wordt bewaard…</p>";
+    try { shown = (await call("add", { image, kind })).id; data = await call("read"); } catch (e) { fail(e); }
+    draw();
+  }; });
 }
 
 function draw() {
-  if (waiting) {
-    app.innerHTML = `<h1>Wat is dit?</h1><div class="look"><img src="${waiting}" alt="Gekozen foto"></div>
-      <div class="row">${ROWS.map(([k, n]) => `<button data-kind="${k}">${n}</button>`).join("")}<button data-kind="">Annuleren</button></div>`;
-    app.querySelectorAll("[data-kind]").forEach((b) => { b.onclick = async () => {
-      const image = waiting, kind = b.dataset.kind; waiting = null;
-      if (!kind) return draw();
-      app.textContent = "Even bewaren…";
-      try { const { id } = await call("add", { image, kind }); data = await call("read"); row = kind; pick[kind] = id; } catch (e) { fail(e); }
-      draw();
-    }; });
-    return;
-  }
-  const all = [...data.finds.map((f) => ({ ...f, find: true, name: "Van internet" })), ...data.garments];
-  const inRow = ([k, , kinds]) => all.filter((g) => (g.find ? g.kind === k : kinds.includes(g.kind)));
-  const chosen = ROWS.map(([k]) => all.find((g) => g.id === pick[k])).filter(Boolean);
-  const current = chosen.find((g) => g.find && g.kind === row);
-  const list = inRow(ROWS.find(([k]) => k === row));
+  room?.destroy?.(); room = null;
+  if (waiting) return ask();
+  const now = data.finds.find((f) => f.id === shown);
   app.innerHTML = `<h1>Kledingkast</h1>
-    <label class="add">+ Foto toevoegen<input type="file" accept="image/*" hidden></label>
-    <div class="look">${chosen.map((g) => `<img src="${esc(g.url)}" alt="${esc(g.name)}">`).join("") || "<p>Tik hieronder op kleding om te kijken hoe het samen staat.</p>"}</div>
-    ${current ? `<div class="row"><button data-like="1" aria-pressed="${current.liked === true}">Leuk</button><button data-like="0" aria-pressed="${current.liked === false}">Niet zo</button><button data-drop>Foto weghalen</button></div>
-      <input type="text" maxlength="200" placeholder="Zeg er iets bij" aria-label="Zeg er iets bij" value="${esc(current.body)}">` : ""}
-    <div class="row">${ROWS.map(([k, n]) => `<button data-row="${k}" aria-pressed="${k === row}">${n}</button>`).join("")}</div>
-    <div class="grid">${list.map((g) => `<button class="pick" data-id="${esc(g.id)}" aria-pressed="${pick[row] === g.id}" aria-label="${esc(g.name)}"><img src="${esc(g.url)}" alt="" loading="lazy"></button>`).join("") || "<p>Hier hangt nog niets.</p>"}</div>`;
+    <p><b>Kleren passen:</b> tik onder in het plaatje op een soort kleding, en dan op een kledingstuk. Het mannetje trekt het aan. Veeg over het mannetje om hem te draaien.</p>
+    <div id="room"><p>De kamer wordt klaargezet…</p></div>
+    ${now ? `<div class="card"><p><b>Je foto:</b> vind je dit leuk staan?</p>
+      <div class="row"><button data-like="1" aria-pressed="${now.liked === true}">👍 Leuk</button><button data-like="0" aria-pressed="${now.liked === false}">👎 Niet leuk</button></div>
+      <button class="big plain" data-drop>Deze foto weggooien</button></div>` : ""}
+    <h2>Zelf iets gezien?</h2>
+    <p>Heb je op internet iets leuks gezien? Maak er een foto of schermafbeelding van en tik op de blauwe knop.</p>
+    <label class="add">📷 Foto toevoegen<input type="file" accept="image/*" hidden></label>
+    ${data.finds.length ? `<p>Eerder toegevoegd. Tik op een foto om hem te passen.</p><div class="grid">${data.finds.map((f) => `<button class="pick" data-id="${esc(f.id)}" aria-pressed="${f.id === shown}" aria-label="Toegevoegde foto"><img src="${esc(f.url)}" alt="">${f.liked === true ? "👍" : f.liked === false ? "👎" : ""}</button>`).join("")}</div>` : ""}`;
   app.querySelector("input[type=file]").onchange = (e) => choose(e.target.files[0]);
-  app.querySelectorAll("[data-row]").forEach((b) => { b.onclick = () => { row = b.dataset.row; draw(); }; });
-  app.querySelectorAll("[data-id]").forEach((b) => { b.onclick = () => { pick[row] = pick[row] === b.dataset.id ? null : b.dataset.id; draw(); }; });
-  if (!current) return;
-  const note = app.querySelector("input[type=text]");
-  const say = async (liked, body) => { try { await call("say", { id: current.id, liked, body }); Object.assign(data.finds.find((f) => f.id === current.id), { liked, body }); draw(); } catch (e) { fail(e); } };
-  app.querySelectorAll("[data-like]").forEach((b) => { b.onclick = () => say(b.dataset.like === "1", note.value); });
-  note.onchange = () => say(current.liked, note.value);
-  app.querySelector("[data-drop]").onclick = async () => {
-    if (!confirm("Deze foto weghalen?")) return;
-    try { await call("drop", { id: current.id }); data = await call("read"); pick[row] = null; draw(); } catch (e) { fail(e); }
+  app.querySelectorAll("[data-id]").forEach((b) => { b.onclick = () => { shown = b.dataset.id; draw(); scrollTo(0, 0); }; });
+  app.querySelectorAll("[data-like]").forEach((b) => { b.onclick = async () => {
+    const liked = b.dataset.like === "1";
+    try { await call("say", { id: now.id, liked, body: now.body }); now.liked = liked; app.querySelectorAll("[data-like]").forEach((x) => x.setAttribute("aria-pressed", x === b)); } catch (e) { fail(e); }
+  }; });
+  const drop = app.querySelector("[data-drop]");
+  if (drop) drop.onclick = async () => {
+    if (!confirm("Deze foto weggooien?")) return;
+    try { await call("drop", { id: now.id }); shown = null; data = await call("read"); draw(); } catch (e) { fail(e); }
   };
+
+  // Dezelfde 3D-kamer als in de app, alleen om te passen; er wordt niets bewaard.
+  const spot = document.getElementById("room"), type = (k) => KINDS.find(([x]) => x === k)?.[2];
+  const garments = [...data.garments.map((g) => ({ ...g, img: g.url })), ...data.finds.map((f) => ({ id: f.id, name: "Van internet", kind: type(f.kind), img: f.url }))];
+  import("../figure/wardrobe.js").then(({ wardrobe }) => {
+    if (!spot.isConnected) return;
+    spot.replaceChildren(); room = wardrobe(spot, { garments, wear: now ? [now.id] : [], me: {} }, {});
+  }).catch((e) => { console.error(e); spot.textContent = "Het mannetje kan op dit apparaat niet getoond worden."; });
 }
 
 addEventListener("paste", (e) => choose(e.clipboardData?.files[0])); // op de computer: plaatje kopiëren en plakken
 addEventListener("hashchange", () => location.reload());
 try { data = await call("read"); draw(); }
-catch (e) { app.textContent = e.message === "ended" ? "Deze link werkt niet (meer). Vraag om een nieuwe." : "Laden lukte niet. Probeer het zo nog eens."; }
+catch (e) { app.textContent = e.message === "ended" ? "Deze link werkt niet (meer). Vraag om een nieuwe." : "Laden lukte niet. Sluit deze pagina en tik nog eens op de link."; }

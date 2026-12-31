@@ -6,9 +6,10 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Kledingkast</title>
+<link rel="stylesheet" href="../figure/wardrobe.css">
 <style>
   :root { color-scheme: light dark; }
-  body { font: 19px/1.4 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; }
+  body { font: 21px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; }
   button, .add { font: inherit; min-height: 52px; padding: 8px 18px; border-radius: 14px; border: 2px solid #8886; background: transparent; color: inherit; cursor: pointer; }
   button[aria-pressed=true] { background: #3b6ef5; border-color: #3b6ef5; color: #fff; }
   .add { display: block; text-align: center; background: #3b6ef5; color: #fff; border: 0; margin: 12px 0; }
@@ -20,6 +21,12 @@
   .look img { max-height: 210px; max-width: 80%; object-fit: contain; }
   input[type=text] { font: inherit; width: 100%; box-sizing: border-box; min-height: 52px; border-radius: 14px; padding: 0 14px; }
   [hidden] { display: none !important; }
+  .big { display: block; width: 100%; margin: 10px 0; }
+  .plain { min-height: 52px; opacity: .8; }
+  .row button { flex: 1; min-height: 64px; }
+  .add { padding: 18px; }
+  .wr { height: 68vh; }
+  .card { border: 2px solid #8886; border-radius: 18px; padding: 4px 14px; margin: 12px 0; }
 </style>
 </head>
 <body>
