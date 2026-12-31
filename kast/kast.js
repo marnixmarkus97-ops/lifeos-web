@@ -45,7 +45,7 @@ function ask() {
     const image = waiting, kind = b.dataset.kind; waiting = null;
     if (!kind) return draw();
     app.innerHTML = "<p>Even wachten, de foto wordt bewaard…</p>";
-    try { shown = (await call("add", { image, kind })).id; data = await call("read"); } catch (e) { fail(e); }
+    try { shown = (await call("add", { image, kind })).id; bare = false; data = await call("read"); } catch (e) { fail(e); }
     draw();
   }; });
 }
@@ -73,6 +73,19 @@ async function cutout(url) {
   x.putImageData(pic, 0, 0);
   return c.toDataURL("image/png");
 }
+let bare = false; // outfit weggehaald: hij begint dan zonder kleren uit de kast
+/** Zet "Haal outfit weg" in het menu met de drie puntjes van de kamer. */
+function addBare(spot) {
+  new MutationObserver(() => {
+    const menu = spot.querySelector(".wr-more");
+    if (!menu || menu.querySelector("[data-bare]")) return;
+    const b = document.createElement("button");
+    b.dataset.bare = "";
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Haal outfit weg`;
+    b.onclick = (e) => { e.stopPropagation(); bare = true; shown = null; draw(); };
+    menu.append(b);
+  }).observe(spot, { childList: true, subtree: true });
+}
 
 function draw() {
   room?.destroy?.(); room = null;
@@ -91,7 +104,7 @@ function draw() {
     ${data.finds.length ? `<p>Eerder toegevoegd. Tik op een foto om hem te passen.</p><div class="grid">${data.finds.map((f) => `<button class="pick" data-id="${esc(f.id)}" aria-pressed="${f.id === shown}" aria-label="Toegevoegde foto"><img src="${esc(f.url)}" alt="">${f.liked === true ? "👍" : f.liked === false ? "👎" : ""}</button>`).join("")}</div>` : ""}`;
   app.querySelector("[data-link]").onsubmit = (e) => { e.preventDefault(); fromLink(e.target.querySelector("input").value); };
   app.querySelector("input[type=file]").onchange = (e) => choose(e.target.files[0]);
-  app.querySelectorAll("[data-id]").forEach((b) => { b.onclick = () => { shown = b.dataset.id; draw(); scrollTo(0, 0); }; });
+  app.querySelectorAll("[data-id]").forEach((b) => { b.onclick = () => { shown = b.dataset.id; bare = false; draw(); scrollTo(0, 0); }; });
   app.querySelectorAll("[data-like]").forEach((b) => { b.onclick = async () => {
     const liked = b.dataset.like === "1";
     try { await call("say", { id: now.id, liked, body: now.body }); now.liked = liked; app.querySelectorAll("[data-like]").forEach((x) => x.setAttribute("aria-pressed", x === b)); } catch (e) { fail(e); }
@@ -111,7 +124,8 @@ function draw() {
     // Hij begint aangekleed; een gekozen foto vervangt het stuk van dezelfde soort.
     const skip = now ? type(now.kind) : "";
     const wear = ["top", "bottom", "shoes"].filter((k) => k !== skip).map((k) => data.garments.find((g) => g.url && !g.dirty && g.kind === k)?.id).filter(Boolean);
-    spot.replaceChildren(); room = wardrobe(spot, { garments, wear: now ? [...wear, now.id] : wear, me: {} }, {});
+    spot.replaceChildren(); room = wardrobe(spot, { garments, wear: bare ? [] : now ? [...wear, now.id] : wear, me: {} }, {});
+    addBare(spot);
   }).catch((e) => { console.error(e); spot.textContent = "Het mannetje kan op dit apparaat niet getoond worden."; });
 }
 
