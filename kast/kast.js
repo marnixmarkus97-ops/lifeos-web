@@ -54,9 +54,8 @@ function draw() {
   room?.destroy?.(); room = null;
   if (waiting) return ask();
   const now = data.finds.find((f) => f.id === shown);
-  app.innerHTML = `<h1>Kledingkast</h1>
-    <p><b>Kleren passen:</b> tik onder in het plaatje op een soort kleding, en dan op een kledingstuk. Het mannetje trekt het aan. Veeg over het mannetje om hem te draaien.</p>
-    <div id="room"><p>De kamer wordt klaargezet…</p></div>
+  app.innerHTML = `<div id="room"><p>Het mannetje komt eraan…</p></div>
+    <p><b>Kleren passen:</b> tik onderin op een soort kleding, en dan op een kledingstuk. Veeg over het mannetje om hem te draaien.</p>
     ${now ? `<div class="card"><p><b>Je foto:</b> vind je dit leuk staan?</p>
       <div class="row"><button data-like="1" aria-pressed="${now.liked === true}">👍 Leuk</button><button data-like="0" aria-pressed="${now.liked === false}">👎 Niet leuk</button></div>
       <button class="big plain" data-drop>Deze foto weggooien</button></div>` : ""}
