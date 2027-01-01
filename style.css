@@ -336,6 +336,8 @@ dialog.task .answer { display: flex; flex-direction: column; align-items: stretc
 .closet-look img { flex: 0 1 auto; min-height: 0; max-width: 100%; height: 48%; object-fit: contain; }
 .closet-look .side { flex: 0 0 32%; } .closet-look .side img { height: 30%; }
 .closet-pic img, .closet-look img { filter: drop-shadow(0 0 1px color-mix(in srgb, var(--ink) 60%, transparent)); }
+.closet-shot { background: #dedee0; border-radius: calc(var(--r) / 1.6); overflow: hidden; display: grid; place-items: center; } .closet-shot img { display: block; width: 100%; max-height: 520px; object-fit: contain; }
+.closet-view { align-self: center; width: 180px; } [data-shot] { display: grid; gap: 10px; margin: 12px 0; } [data-shot]:empty { display: none; }
 .closet-name { font-size: 0.875rem; color: var(--ink-2); text-align: center; }
 .closet-said { font-size: 0.95rem; padding: 10px 14px; background: var(--card-2); border-radius: 16px 16px 16px 4px; align-self: flex-start; }
 .closet-react { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; } .closet-react input { flex: 1 1 60%; }

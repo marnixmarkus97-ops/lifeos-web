@@ -86,8 +86,9 @@ M.pushUp = sequence({ view: ANGLE, steps: pushUp(.26) });
 M.widePushUp = sequence({ view: [-.5, .2], steps: pushUp(.38, { h: .235, dir: [.25, 0, 1], pole: [1, .6, -.45] }) });
 M.slowPushUp = sequence({ view: ANGLE, steps: pushUp(.26, { times: [1.4, .4, 4, .4] }) });
 M.feetUpPushUp = sequence({ view: SIDE, gear: [["couch", [0, 0, -1.03], 0]], steps: pushUp(.26, { y: .42, h: .22 }) });
-{ const k = (lean) => { const R = (y, z) => [y * cos(lean) - z * sin(lean), y * sin(lean) + z * cos(lean)], [py, pz] = R(.47, -.005), [sy, sz] = R(.95, -.01); return { sy: .06 + sy, sz: -.55 + sz, key: { at: [0, .06 + py, -.55 + pz], lean, nod: -8, legs: { flex: 0, abd: 0, turn: 0, knee: 92 - lean + 4, point: 62 } } }; };
-  const find = (h) => { let a = 20, b = 100; for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (k(m).sy > h) a = m; else b = m; } return k(a); }, t = find(PRESS - .003), l = find(.2), arms = palm(.26, t.sz, 0, [0, 0, 1], [.75, .3, -.75]);
+/** Als een plank vanaf je knieën, met je schouders op hoogte h. */
+const kneel = (h) => { const k = (lean) => { const R = (y, z) => [y * cos(lean) - z * sin(lean), y * sin(lean) + z * cos(lean)], [py, pz] = R(.47, -.005), [sy, sz] = R(.95, -.01); return { sy: .06 + sy, sz: -.55 + sz, key: { at: [0, .06 + py, -.55 + pz], lean, nod: -8, legs: { flex: 0, abd: 0, turn: 0, knee: 92 - lean + 4, point: 62 } } }; }; let a = 20, b = 100; for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (k(m).sy > h) a = m; else b = m; } return k(a); };
+{ const t = kneel(PRESS - .003), l = kneel(.2), arms = palm(.26, t.sz, 0, [0, 0, 1], [.75, .3, -.75]);
   M.kneePushUp = sequence({ view: ANGLE, gear: [["mat", [0, 0, -.6]]], steps: [[{ ...t.key, arms }, 1.2, .4], [{ ...l.key, nod: -12, arms }, 1.8, .2]] }); }
 { const t = board(1.235, { z: -.62 }), l = board(1.02, { z: -.62 }), arms = { palm: [.24, .9, .63], dir: [0, 0, 1], down: [0, -1, 0], pole: [.75, -.4, -.6] }; M.counterPushUp = sequence({ view: SIDE, gear: [["counter", [0, 0, .56]]], steps: [[{ ...t, arms }, 1.2, .4], [{ ...l, arms }, 1.8, .2]] }); }
 
@@ -137,4 +138,4 @@ M.hollow = sequence({ view: SIDE, gear: [MAT], steps: [[supine({ arms: { flex: 1
 
 export const HOME_MOVES = M;
 Object.assign(MOVES, M);
-export { flat, toe, tip, palm, stand, supine, lying, quad, HANG, HIPS, SIDE, ANGLE, LOW, MAT, TOUCH, WALL, board, PRESS };
+export { flat, toe, tip, heel, palm, stand, supine, prone, lying, quad, bridge, kneel, forearm, between, hands, HANG, HIPS, CROSS, PILLOW, FRONTHAND, SIDE, ANGLE, LOW, MAT, TOUCH, WALL, board, PRESS };

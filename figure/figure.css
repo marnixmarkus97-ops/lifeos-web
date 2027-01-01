@@ -24,6 +24,8 @@
 .home-list { display: grid; } .home-list > * + * { border-top: 1px solid var(--line); }
 .fig.home .home-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 0; border-width: 0; border-radius: 0; text-align: left; white-space: normal; font-size: 1rem; } .fig.home .home-row + .home-row { border-top: 1px solid var(--line); }
 .home-row b { flex: 1; font-weight: 600; } .home-row span { max-width: 42%; color: var(--ink-2); font-size: .86rem; font-weight: 400; text-align: right; } .home-row i { font-style: normal; color: var(--warm); }
+.home-group::after { content: ""; flex: none; width: 8px; height: 8px; margin: 0 4px; border: solid var(--ink-2); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .home-group[aria-expanded="true"]::after { transform: translateY(2px) rotate(-135deg); }
+.home-forms { padding-left: 16px; border-left: 2px solid var(--p); } .fig.home [data-own][aria-pressed="true"] { background: none; color: var(--good); }
 .home-seg { display: flex; gap: 4px; padding: 4px; border-radius: 26px; background: var(--card-2); } .fig.home .home-seg button { flex: 1; min-width: 0; padding: 0 2px; border: 0; white-space: normal; line-height: 1.15; }
 .home-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; } .fig.home :is(.home-links button, .home-back, [data-fav]) { border: 0; padding: 0 12px; color: var(--p); background: none; } .fig.home .home-back { justify-self: start; padding-left: 0; } .home-head { display: flex; justify-content: space-between; } .home-head [data-fav] { margin-left: auto; }
 /* Smal en op de telefoon doet de pijl bovenaan het scherm dit al. */

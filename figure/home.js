@@ -1,8 +1,8 @@
 // Thuis trainen en rekken met het mannetje: de training van nu, wisselen, alle oefeningen en meedoen op de klok. Eén keer gebouwd, voor computer en telefoon.
 import { createFigure } from "./figure.js";
-import "./home-moves.js"; import "./stretch-moves.js";
-import { ALL, HOME, MUSCLE, STRETCH } from "./home-exercises.js";
-import { hurts, lessons, may, note, past, pick, shape, step, stretches, swap, trained, warmup } from "./pick.js";
+import "./home-moves.js"; import "./more-moves.js"; import "./stretch-moves.js";
+import { ALL, BUY, HOME, MUSCLE, STRETCH, family } from "./home-exercises.js";
+import { have, hurts, lessons, may, note, past, pick, shape, step, stretches, swap, trained, warmup } from "./pick.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), cap = (s) => s[0].toUpperCase() + s.slice(1);
 const heat = (k) => Object.fromEntries(Object.entries(ALL[k].use).map(([m, v]) => [m, v >= .8 ? 1 : .5])), words = (k, main) => Object.entries(ALL[k].use).filter(([, v]) => (v >= .8) === main).map(([m]) => MUSCLE[m]).join(", ");
@@ -16,7 +16,9 @@ export function timeline(keys, minutes, x) {
   if (keys.every((k) => STRETCH[k])) { keys.forEach((k) => { out.push({ k, sec: 5, kind: "rest" }); both(k, STRETCH[k].sides ? 60 : 30, "hold"); }); return out; }
   const s = shape(minutes), warm = warmup(keys, { 1: 2, 3: 5, 4: 7 }[s.warm], x);
   out.push({ k: warm[0] || keys[0], sec: 5, kind: "rest" }); warm.forEach((k) => both(k, ALL[k].sides ? 40 : 30, "warm"));
-  for (let r = 1; r <= s.rounds; r++) for (const k of keys) { const work = seconds(ALL[k]); out.push({ k, sec: 60 - work, kind: "rest", round: r }); both(k, work, "work", { round: r, of: s.rounds }); }
+  // Zijn er minder oefeningen dan er in je tijd passen, dan doe je er meer rondes van.
+  const rounds = Math.max(s.rounds, Math.min(5, Math.round((s.count * s.rounds) / keys.length)));
+  for (let r = 1; r <= rounds; r++) for (const k of keys) { const work = seconds(ALL[k]); out.push({ k, sec: 60 - work, kind: "rest", round: r }); both(k, work, "work", { round: r, of: rounds }); }
   return out;
 }
 
@@ -26,7 +28,7 @@ export function timeline(keys, minutes, x) {
  */
 export function homeTraining(root, body, tools) {
   let view = "today", minutes = [5, 10, 20, 30].reduce((a, b) => (Math.abs(b - (body.minutes || 10)) < Math.abs(a - (body.minutes || 10)) ? b : a)), keys = [], why = "", kind = "home", one = null, from = "today", tried = [], say = "", touched = false, pool = null;
-  let find = { text: "", muscle: "", gear: "", kind: "home" }, play = null, timer = 0, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, fig = null, marks = {}, spent = 0, sound = null, did = [];
+  let find = { text: "", muscle: "", gear: "", kind: "home" }, open = "", play = null, timer = 0, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, fig = null, marks = {}, spent = 0, sound = null, did = [];
   root.classList.add("fig", "home");
   root.innerHTML = `<div data-top></div><div class="fig-stage"><canvas role="img"></canvas><div class="fig-views" role="group" aria-label="Kijk van"><button data-view="0">Voor</button><button data-view="-1.5708">Opzij</button><button data-view="3.1416">Achter</button><button data-play></button></div></div><div data-main></div>`;
   const $ = (s) => root.querySelector(s), top = $("[data-top]"), main = $("[data-main]"), stage = $(".fig-stage"), canvas = $("canvas");
@@ -39,7 +41,7 @@ export function homeTraining(root, body, tools) {
   let was = read();
   const keep = () => { try { localStorage.setItem("lifeos-home", JSON.stringify({ prefs: was.prefs, at: new Date().toISOString() })); } catch { /* zonder opslag gaat het mee met je training */ } };
   const mark = (k, how) => { for (const p of ["light", "heavy"]) was.prefs[p] = was.prefs[p].filter((o) => o !== k); if (how) was.prefs[how] = [...was.prefs[how], k]; keep(); };
-  const choose = () => { say = ""; tried = []; if (kind === "home") ({ keys, why } = pick(body, minutes, { history: was.strength, prefs: was.prefs, pool })); else { keys = stretches(minutes, body, { history: was.stretch, after: did, pool }); why = keys.length ? "" : "Voor deze keuze is er nu geen oefening die past bij je lijf."; } };
+  const choose = () => { say = ""; tried = []; if (kind === "home") ({ keys, why } = pick(body, minutes, { history: was.strength, prefs: was.prefs, pool, gear: pool ? find.gear : "" })); else { keys = stretches(minutes, body, { history: was.stretch, after: did, pool }); why = keys.length ? "" : "Voor deze keuze is er nu geen oefening die past bij je lijf."; } };
   // Leren: waar je gebleven was blijft op dit apparaat. Dit is kijken; het wordt nooit als training bewaard.
   let course = [], lesson = 0; const known = () => { try { return JSON.parse(localStorage.getItem("lifeos-learn")) || []; } catch { return []; } };
   const learn = () => { const k = new Set(known()), all = lessons(body); course = all.filter((o) => !k.has(o)); if (!course.length) { course = all; try { localStorage.removeItem("lifeos-learn"); } catch { /* geen opslag */ } } lesson = 0; go("learn"); };
@@ -67,6 +69,7 @@ export function homeTraining(root, body, tools) {
         ${ok ? "" : `<div class="fig-fit no"><b>Nu liever niet</b><span>Je hebt spierpijn of je hebt je benen binnenkort nodig.</span></div>`}
         <p><b class="fig-red">${e.stretch ? "Rekt" : "Vooral"}</b> ${esc(words(one, true))}${words(one, false) ? `<br><b class="fig-pink">Ook</b> ${esc(words(one, false))}` : ""}</p>
         <p class="fig-sub">${esc([cap(e.dose) + (e.sides && !/per kant/.test(e.dose) ? " per kant" : ""), e.gear.length ? `Nodig: ${e.gear.join(" en ")}` : ""].filter(Boolean).join(". "))}</p>
+        ${e.gear.filter((g) => BUY.includes(g)).map((g) => `<div class="home-links"><button data-own="${g}" aria-pressed="${!!was.prefs.gear?.includes(g)}">${was.prefs.gear?.includes(g) ? "✓ " : ""}Ik heb ${g === "optrekstang" ? "een optrekstang" : g}</button></div>`).join("")}
         ${inPlan ? `<button class="home-big" data-swap>Wissel deze</button>` : ""}
         ${HOME[one] ? `<div class="home-links"><button data-step="easy">Makkelijker</button><button data-step="hard">Zwaarder</button></div>` : ""}${say ? `<p class="home-say" role="status">${esc(say)}</p>` : ""}
         <ol>${e.how.map((s) => `<li>${esc(s)}</li>`).join("")}</ol><div><h4>Let op</h4><ul>${e.wrong.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div><p class="fig-sub">Stop bij scherpe pijn.</p></div>`;
@@ -96,7 +99,17 @@ export function homeTraining(root, body, tools) {
   const fits = () => { const t = find.text.trim().toLowerCase(), set = find.kind === "home" ? HOME : STRETCH; return Object.keys(set).filter((k) => (!t || `${set[k].name} ${set[k].goal} ${words(k, true)}`.toLowerCase().includes(t)) && (!find.muscle || set[k].use[find.muscle] >= .8) && (!find.gear || (find.gear === "-" ? !needs(k).length : needs(k).includes(find.gear)))).sort((a, b) => was.prefs.fav.includes(b) - was.prefs.fav.includes(a)); };
   function list() {
     const l = fits(), on = find.text.trim() || find.muscle || find.gear;
-    main.innerHTML = `${on && l.length ? `<button class="home-big" data-pool>Train ${minutes} minuten hiermee</button>`.replace("Train", find.kind === "home" ? "Train" : "Rek") : ""}<p class="fig-sub" role="status">${l.length} ${l.length === 1 ? "oefening" : "oefeningen"}</p><div class="home-list">${l.map((k) => row(k, HOME[k] && !may(k, body) ? "Nu liever niet" : "")).join("")}</div>`;
+    main.innerHTML = `${on && l.length ? `<button class="home-big" data-pool>Train ${minutes} minuten hiermee</button>`.replace("Train", find.kind === "home" ? "Train" : "Rek") : ""}<p class="fig-sub" role="status">${l.length} ${l.length === 1 ? "oefening" : "oefeningen"}</p><div class="home-list">${rows(l)}</div>`;
+  }
+  /** Vormen van dezelfde beweging staan achter één regel. Zoek je op naam, dan zie je ze los. */
+  function rows(l) {
+    const one = (k) => row(k, HOME[k] && !may(k, body) ? "Nu liever niet" : find.muscle || open ? cap(needs(k).join(" en ") || "zonder spullen") : ""), order = Object.keys(MUSCLE), first = (k) => order.indexOf(Object.keys(ALL[k].use)[0]), sets = new Map();
+    [...l].sort((a, b) => (find.muscle ? 0 : was.prefs.fav.includes(b) - was.prefs.fav.includes(a) || first(a) - first(b))).forEach((k) => sets.set(family(k), [...(sets.get(family(k)) || []), k]));
+    return [...sets].map(([name, keys]) => {
+      if (keys.length === 1 || find.text.trim() || find.kind !== "home") return keys.map(one).join("");
+      const on = open === name, star = keys.some((k) => was.prefs.fav.includes(k));
+      return `<button class="home-row home-group" data-group="${esc(name)}" aria-expanded="${on}"><b>${esc(name)}</b><span>${keys.length} vormen</span>${star ? `<i aria-label="Favoriet">★</i>` : ""}</button>${on ? `<div class="home-forms">${keys.map(one).join("")}</div>` : ""}`;
+    }).join("");
   }
 
   // ---------- meedoen op de klok ----------
@@ -146,17 +159,20 @@ export function homeTraining(root, body, tools) {
     if ("play" in d) { playing = !playing; fig?.set({ playing }); b.textContent = playing ? "Pauze" : "Speel af"; return; }
     if ("back" in d) return goBack();
     if (d.min) { minutes = +d.min; choose(); return draw(); }
-    if (d.kind) { find = { ...find, kind: d.kind, muscle: "", gear: "" }; if (d.kind === "stretch" && minutes > 10) minutes = 10; return draw(); }
+    if (d.kind) { open = ""; find = { ...find, kind: d.kind, muscle: "", gear: "" }; if (d.kind === "stretch" && minutes > 10) minutes = 10; return draw(); }
     if (d.one) { from = view; one = d.one; return go("one"); }
     if ("all" in d) return go("all");
     if ("stretch" in d) { kind = "stretch"; pool = null; minutes = Math.min(10, minutes); choose(); return go("today"); }
     if ("pool" in d) { pool = fits(); kind = find.kind; choose(); return go("today"); }
     if ("fav" in d) { was.prefs.fav = was.prefs.fav.includes(one) ? was.prefs.fav.filter((k) => k !== one) : [...was.prefs.fav, one]; keep(); return draw(); }
-    if ("swap" in d) { const to = swap(one, keys, body, { history: was.strength, prefs: was.prefs, tried }); if (!to) { say = "Er is nu geen andere oefening die past bij je lijf."; return draw(); } tried.push(one); return replace(to); }
+    if (d.own) { const g = was.prefs.gear || []; was.prefs.gear = g.includes(d.own) ? g.filter((o) => o !== d.own) : [...g, d.own]; keep(); return draw(); }
+    if (d.group) { open = open === d.group ? "" : d.group; list(); return main.querySelector(`[data-group="${d.group}"]`)?.focus({ preventScroll: true }); }
+    if ("swap" in d) { const to = swap(one, keys, body, { history: was.strength, prefs: was.prefs, tried, pool, gear: pool ? find.gear : "" }); if (!to) { say = "Er is nu geen andere oefening die past bij je lijf."; return draw(); } tried.push(one); return replace(to); }
     if (d.step) {
-      const to = step(one, d.step, body), text = HOME[one][d.step]; if (from === "today" && kind === "home") mark(one, d.step === "hard" ? "light" : "heavy");
-      if (to && !(from === "today" && keys.includes(to))) return from === "today" ? replace(to) : ((one = to), go("one"));
-      say = HOME[text] ? (keys.includes(text) && from === "today" ? `${HOME[text].name} staat al in je training.` : `${HOME[text].name} past nu niet bij je lijf.`) : text; return draw();
+      const to = step(one, d.step, body, was.prefs), text = HOME[one][d.step]; if (from === "today" && kind === "home") mark(one, d.step === "hard" ? "light" : "heavy");
+      const same = from === "today" && HOME[text] && keys.find((k) => k !== one && family(k) === family(text));
+      if (to && !same) return from === "today" ? replace(to) : ((one = to), go("one"));
+      say = HOME[text] ? (same ? `${HOME[same].name} lijkt daar te veel op en staat al in je training.` : !have(text, was.prefs) ? `Voor ${HOME[text].name.toLowerCase()} heb je ${needs(text).join(" en ")} nodig.` : `${HOME[text].name} past nu niet bij je lijf.`) : text; return draw();
     }
     if ("learn" in d) return learn();
     if ("next" in d) { try { localStorage.setItem("lifeos-learn", JSON.stringify([...new Set([...known(), course[lesson]])])); } catch { /* geen opslag */ } if (++lesson < course.length) return go("learn"); return go("today"); }
@@ -176,7 +192,7 @@ export function homeTraining(root, body, tools) {
   });
   const replace = (to) => { keys = keys.map((k) => (k === one ? to : k)); one = to; touched = true; go("one"); };
   root.addEventListener("input", (ev) => { if (ev.target.type === "search") { find.text = ev.target.value; list(); } });
-  root.addEventListener("change", (ev) => { const f = ev.target.dataset.f; if (f === "min") minutes = +ev.target.value; else if (f) find[f] = ev.target.value; if (f) list(); });
+  root.addEventListener("change", (ev) => { const f = ev.target.dataset.f; if (f === "min") minutes = +ev.target.value; else if (f) open = "", find[f] = ev.target.value; if (f) list(); });
   const hidden = () => { if (document.hidden && play?.on) hold(false); };
   document.addEventListener("visibilitychange", hidden);
   fig?.set({ playing, fit: body.fit }); choose(); draw();

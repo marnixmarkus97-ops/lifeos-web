@@ -51,14 +51,15 @@ export function mixer({ s, pic, look, today, name }) {
     <section class="mix" aria-label="Kleding voor ${esc(dayName(mix.day, today))}">${rows.map(([k, n, l, free]) => `<div class="mix-row ${k}"><button class="mix-go" data-step="-1" aria-label="${n}: vorige">‹</button>
       <div class="mix-rail" data-row="${k}" tabindex="0" aria-label="${n}">${(free ? [null, ...l] : l).map((g) => `<figure data-id="${g ? esc(g.id) : ""}">${g ? pic(g) : `<span class="closet-name">${n}</span>`}${g?.dirty ? `<figcaption>In de was</figcaption>` : ""}</figure>`).join("")}</div>
       <button class="mix-go" data-step="1" aria-label="${n}: volgende">›</button></div>`).join("")}</section>
+    <div data-shot></div>
     <form class="mix-send" data-mix-send><input name="t" maxlength="200" autocomplete="off" placeholder="Zeg er iets bij" aria-label="Zeg er iets bij" value="${esc(mix.body)}"><button class="btn">${plan ? "Wijzig" : "Leg klaar"}</button></form>
     ${plans.length ? `<h2>Klaargelegd</h2><div class="closet-grid big">${plans.map((p) => `<div class="card">${look(p.items)}<div class="head"><div><b>${esc(dayName(p.day, today))}</b><div class="sub">${esc(said(p))}</div></div><button class="link" data-mix-drop="${p.day}">Weghalen</button></div></div>`).join("")}</div>` : ""}`;
-  function wire(app, { redraw, send, drop }) {
+  function wire(app, { redraw, send, drop, changed = () => {} }) {
     app.querySelectorAll(".mix-rail").forEach((rail) => {
       const k = rail.dataset.row, figs = [...rail.children], at = Math.max(0, figs.findIndex((f) => f.dataset.id === (mix.pick[k] || "")));
       const nearest = () => Math.min(figs.length - 1, Math.max(0, Math.round(rail.scrollLeft / Math.max(1, rail.clientWidth))));
       rail.scrollLeft = at * rail.clientWidth;
-      let t = 0; rail.addEventListener("scroll", () => { clearTimeout(t); t = setTimeout(() => { if (rail.isConnected) mix.pick[k] = figs[nearest()].dataset.id || null; }, 90); }, { passive: true });
+      let t = 0; rail.addEventListener("scroll", () => { clearTimeout(t); t = setTimeout(() => { if (rail.isConnected) { mix.pick[k] = figs[nearest()].dataset.id || null; changed(); } }, 90); }, { passive: true });
       const go = (n) => { const i = (nearest() + n + figs.length) % figs.length; mix.pick[k] = figs[i].dataset.id || null; rail.scrollTo({ left: i * rail.clientWidth, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
       rail.parentElement.querySelectorAll("[data-step]").forEach((b) => { b.onclick = () => go(+b.dataset.step); });
       rail.onkeydown = (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); go(e.key === "ArrowRight" ? 1 : -1); } };
@@ -68,7 +69,7 @@ export function mixer({ s, pic, look, today, name }) {
     if (f) { f.t.oninput = () => { mix.body = f.t.value; }; f.onsubmit = (e) => { e.preventDefault(); send({ day: mix.day, items: mixed(rows, mix.pick), body: f.t.value.trim() }); }; }
     app.querySelectorAll("[data-mix-drop]").forEach((b) => { b.onclick = () => { if (b.dataset.mixDrop === mix.day) mix.body = ""; drop(b.dataset.mixDrop); }; });
   }
-  return { html, wire };
+  return { html, wire, ids: () => mixed(rows, mix.pick) };
 }
 
 // ---------------------------------------------------------------- locatie, agenda en geld

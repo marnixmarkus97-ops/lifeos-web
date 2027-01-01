@@ -35,11 +35,12 @@ const plain = (p) => ({ pelvis: p.pelvis, torso: p.torso, chest: p.chest || EYE,
 /**
  * data: { garments: [{ id, name, kind, img, back, dirty, rack, fresh }], wear: [id], me: { skin, hair, cut }, fit: 0..1, backdrop: url }
  * Ook: redo: [{ id, name, kind }], stukken die een nieuwe foto nodig hebben.
- * host: wat de app erachter kan. onWear(ids), onRack(id, kast), onAdd(), onWash(), onMe(me), onBackdrop(), onOpen(id), onToday() voor de foto van vandaag, onLists(), onSettings(), tick(). Wat er niet is, krijgt geen knop.
+ * photos: [{ items: [id], status: "ready" | "wanted" | "no", url }], maker: of de computer die ze maakt aanstaat (null is onbekend).
+ * host: wat de app erachter kan. onPhoto(ids, opnieuw) vraagt een foto van een combinatie aan, onPhotoNo(ids) zegt dat hij niet klopt. onWear(ids), onRack(id, kast), onAdd(), onWash(), onMe(me), onBackdrop(), onOpen(id), onToday() voor de foto van vandaag, onLists(), onSettings(), tick(). Wat er niet is, krijgt geen knop.
  */
 export function wardrobe(el, data, host = {}) {
-  el.classList.add("wr"); el.innerHTML = `<canvas aria-label="Je kamer met twee kledingkasten"></canvas><div class="wr-tip" aria-live="polite"></div><div class="wr-top"></div><div class="wr-card" hidden></div><div class="wr-bar"></div><div class="wr-sheet" hidden></div>`;
-  const canvas = el.querySelector("canvas"), tip = el.querySelector(".wr-tip"), card = el.querySelector(".wr-card"), bar = el.querySelector(".wr-bar"), topbar = el.querySelector(".wr-top"), sheet = el.querySelector(".wr-sheet"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.classList.add("wr"); el.innerHTML = `<canvas aria-label="Je kamer met twee kledingkasten"></canvas><div class="wr-photo" hidden></div><div class="wr-tip" aria-live="polite"></div><div class="wr-top"></div><div class="wr-card" hidden></div><div class="wr-bar"></div><div class="wr-sheet" hidden></div>`;
+  const canvas = el.querySelector("canvas"), tip = el.querySelector(".wr-tip"), card = el.querySelector(".wr-card"), bar = el.querySelector(".wr-bar"), topbar = el.querySelector(".wr-top"), sheet = el.querySelector(".wr-sheet"), frame = el.querySelector(".wr-photo"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let gl; try { gl = new T.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" }); } catch (e) { console.error(e); el.innerHTML = `<p class="wr-none">Dit apparaat kan je kamer niet in 3D tonen.</p>`; return null; }
   gl.toneMapping = T.NeutralToneMapping; gl.toneMappingExposure = 1.08; gl.shadowMap.enabled = true; gl.shadowMap.type = T.PCFShadowMap;
   const scene = new T.Scene(), cam = new T.PerspectiveCamera(34, 1, .1, 30), wallColor = new T.Color("#d9d3c9"); scene.background = wallColor;
@@ -60,15 +61,17 @@ export function wardrobe(el, data, host = {}) {
   const worn = new Map(); // plek -> { g, mesh }
   let myYaw = 0, spinFrom = null, mood = "idle", moodUntil = 0, walkTo = null, walkK = 0, clock = 0, nowPose = plain(POSE.idle(0));
 
-  function dressHair() { if (hair) { me.remove(hair); hair.geometry.dispose(); hair = null; } const cut = data.me?.cut || "hair"; if (cut !== "bald" && !worn.has("head") && !head) hair = hang(new T.SkinnedMesh(geometryOf(cut), hairMat)); }
+  function dressHair() { if (hair) { me.remove(hair); hair.geometry.dispose(); hair = null; } const cut = data.me?.cut || "hair"; if (cut === "bald" || head) return; hair = hang(new T.SkinnedMesh(geometryOf(cut), hairMat)); const hat = worn.get("head")?.mesh.userData.cut; if (hat) hair.geometry.setIndex(new T.BufferAttribute(visible(cut, [hat]), 1)); }
+  /** Een pet past zich aan het hoofd van je foto aan. */
+  function fitHat() { const w = worn.get("head"); if (!w) return; const g = geometryOf(w.mesh.userData.cut), k = head ? clamp((head.userData.width / 2 + .008) / .1, .85, 1.25) : 1, p = g.attributes.position; if (head) for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * k, p.getY(i) + .01, p.getZ(i) * (1 + (k - 1) * .5)); w.mesh.geometry.dispose(); w.mesh.geometry = g; }
   /** Jouw hoofd van je foto, met je eigen huidskleur op de rest. */
   async function putHead(url) {
     if (head) { me.remove(head); drop(head); head = null; } let h = null; if (url) try { h = headOf(await loadImage(url)); } catch (e) { console.error(e); say("Je foto openen lukte niet"); }
-    if (h) { head = new T.Mesh(h.geometry, h.material); head.castShadow = head.receiveShadow = true; head.matrixAutoUpdate = false; me.add(head); skin.color.setRGB(...h.skin.map((v) => v / 255), T.SRGBColorSpace); } else skin.color.set(data.me?.skin || SKINS[1]);
+    if (h) { head = new T.Mesh(h.geometry, h.material); head.userData.width = h.width; head.castShadow = head.receiveShadow = true; head.matrixAutoUpdate = false; me.add(head); skin.color.setRGB(...h.skin.map((v) => v / 255), T.SRGBColorSpace); } else skin.color.set(data.me?.skin || SKINS[1]);
     face.visible = !head; bodyCut = head ? "neck" : "me"; reshape(); dressHair();
   }
   /** Lijf en kleding opnieuw om je bouw leggen. */
-  function reshape() { setFitness(data.fit ?? .3, data.me?.build || 0); const swap = (m, n) => { m.geometry.dispose(); const old = m.geometry.attributes.color, g = geometryOf(n); if (n === "shoes" || n === "boots") g.setAttribute("color", old.clone()); m.geometry = g; }; swap(body, bodyCut); swap(boxer, "boxer"); swap(fists, "hands"); for (const w of worn.values()) swap(w.mesh, w.mesh.userData.cut); layers(); }
+  function reshape() { setFitness(data.fit ?? .3, data.me?.build || 0); const swap = (m, n) => { m.geometry.dispose(); const old = m.geometry.attributes.color, g = geometryOf(n); if (n === "shoes" || n === "boots") g.setAttribute("color", old.clone()); m.geometry = g; }; swap(body, bodyCut); swap(boxer, "boxer"); swap(fists, "hands"); for (const w of worn.values()) swap(w.mesh, w.mesh.userData.cut); fitHat(); layers(); }
   /** Wat onder andere kleding zit niet tekenen. */
   function layers() {
     const c = (s) => worn.get(s)?.mesh?.userData.cut, jacket = c("jacket"), knit = c("knit"), top = c("top"), low = c("bottom"), shoes = c("shoes"), all = [jacket, knit, top, low, shoes].filter(Boolean); boxer.visible = !low;
@@ -86,7 +89,7 @@ export function wardrobe(el, data, host = {}) {
     const at = new Map(), here = data.garments.filter((g) => g.img && !isWorn(g.id)), box = here.filter((g) => g.fresh);
     for (const n of [1, 2]) {
       const list = here.filter((g) => !g.fresh && rackOf(g) === n), { hang: up, rows } = arrange(list, room.planks[n], n === 2), I = room.inside[n];
-      rows.forEach((row, r) => { const p = room.planks[n][r], shoe = (g) => g.kind === "shoes", W = I.w - .24, k = row.length; row.forEach((g, i) => { const x = I.x + (k < 2 ? 0 : k === 2 ? (i - .5) * Math.min(W, .27) : (i / (k - 1) - .5) * W), over = k > 3 ? (i % 2) * .05 : 0; at.set(g.id, { n, how: shoe(g) || g.kind === "other" ? "stand" : "fold", pos: [x, p.y + (shoe(g) ? .075 : g.kind === "other" ? .115 : .118), I.front - .07 - over], rot: shoe(g) ? [-.1, 0, 0] : [-.42, 0, k > 3 ? (i % 2 ? .03 : -.02) : 0], order: i + r * 3 }); }); });
+      rows.forEach((row, r) => { const p = room.planks[n][r], shoe = (g) => g.kind === "shoes", W = I.w - .24, k = row.length; row.forEach((g, i) => { const x = I.x + (k < 2 ? 0 : k === 2 ? (i - .5) * Math.min(W, .27) : (i / (k - 1) - .5) * W), over = k > 1 && W / (k - 1) < .24 ? (k - 1 - i) * Math.min(.052, .24 / (k - 1)) : 0; at.set(g.id, { n, how: shoe(g) || g.kind === "other" ? "stand" : "fold", pos: [x, p.y + (shoe(g) ? .075 : g.kind === "other" ? .115 : .118), I.front - .07 - over], rot: shoe(g) ? [-.1, 0, 0] : [-.3, 0, 0], order: i + r * 3 }); }); });
       up.forEach((g, i) => { const k = up.length, W = I.w - .3, x = I.x + (k < 2 ? 0 : (i / (k - 1) - .5) * W); at.set(g.id, { n, how: "hang", pos: [x, room.rail.y - .045, room.rail.z], rot: [0, k < 2 ? .35 : k < 4 ? .8 : 1.05, 0], order: i }); });
     }
     box.forEach((g, i) => at.set(g.id, { n: 0, how: "box", pos: [PARCEL[0] + (i % 3 - 1) * .09, .24 + (i % 2) * .03, PARCEL[2] - .02 * i], rot: [-.25, .2 * (i % 3 - 1), .08 * (i % 2 ? 1 : -1)], order: i }));
@@ -132,7 +135,7 @@ export function wardrobe(el, data, host = {}) {
     const [img, bk] = await Promise.all([pic(g.img), pic(g.back).catch(() => null)]), mesh = wornMesh(g, img, bk); if (!mesh) { say(`${g.name} kan hij nog niet dragen`); settle(); return; }
     const old = worn.get(slot), start = from || pieces.get(id)?.node?.getWorldPosition(new T.Vector3());
     if (!quiet && start && !calm) { const n = node || looseMesh(g, img, bk); if (!node) { n.position.copy(start); n.scale.setScalar(.45); scene.add(n); } const pn = pieces.get(id)?.node; if (pn) pn.visible = false; await fly(n, () => chestAt(g), node ? .22 : .62, 1); n.removeFromParent(); drop(n); } else if (node) { node.removeFromParent(); drop(node); }
-    if (old) off(slot, true); worn.set(slot, { g, mesh: hang(mesh) }); if (slot === "head") dressHair(); layers(); settle(); host.tick?.();
+    if (old) off(slot, true); worn.set(slot, { g, mesh: hang(mesh) }); if (slot === "head") { fitHat(); dressHair(); } layers(); settle(); host.tick?.();
     if (!quiet) { if (!calm) { spinFrom = { t0: clock, dur: .95 }; } if (["top", "knit"].some((s) => worn.has(s)) && worn.has("bottom") && worn.has("shoes")) { mood = "wow"; moodUntil = clock + 2.1; sparkle(); } else { mood = "hips"; moodUntil = clock + 2.4; } }
     draw();
   }
@@ -159,12 +162,13 @@ export function wardrobe(el, data, host = {}) {
 
   // ---------- tekst en knoppen ----------
   let hintTimer = 0; function say(text, ms = 2200) { tip.textContent = text; tip.classList.add("on"); clearTimeout(hintTimer); if (ms) hintTimer = setTimeout(() => tip.classList.remove("on"), ms); }
-  const ICON = { walk: `<path d="M13 4.5a1.6 1.6 0 1 0 0-.01M7 21l3-6 .5-5L7 12v3M10.500 10l3-1.500 2.500 3 2.500.8M10.500 14.500l3.500 2 1 4.500"/>`, dice: `<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01"/>`, photo: `<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6l1.500-2h5L16 6"/><circle cx="12" cy="13" r="3.500"/>`, plus: `<path d="M12 5v14M5 12h14"/>`, me: `<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.8-4 3.500-6 7-6s6.200 2 7 6"/>`, more: `<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>`, lists: `<path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/>`, settings: `<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>`, back: `<path d="M15 5l-7 7 7 7"/>` }, icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+  const ICON = { walk: `<path d="M13 4.5a1.6 1.6 0 1 0 0-.01M7 21l3-6 .5-5L7 12v3M10.500 10l3-1.500 2.500 3 2.500.8M10.500 14.500l3.500 2 1 4.500"/>`, again: `<path d="M19 8a8 8 0 1 0 1 6M19 4v4h-4"/>`, wrong: `<path d="M6 6l12 12M18 6L6 18"/>`, dice: `<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01"/>`, photo: `<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6l1.500-2h5L16 6"/><circle cx="12" cy="13" r="3.500"/>`, plus: `<path d="M12 5v14M5 12h14"/>`, me: `<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.8-4 3.500-6 7-6s6.200 2 7 6"/>`, more: `<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>`, lists: `<path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/>`, settings: `<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>`, back: `<path d="M15 5l-7 7 7 7"/>` }, icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
   const TABS = [["top", "Bovenstuk", ["top", "knit"]], ["bottom", "Broek", ["bottom"]], ["jacket", "Jas", ["jacket"]], ["shoes", "Schoenen", ["shoes"]]];
   function draw() {
     const ids = [...worn.values()].map((w) => w.g.id), same = (a, b) => a.length === b.length && a.every((i) => b.includes(i)), planned = (data.wear || []).filter((i) => byId(i)?.img), b = (act, ic, label, on) => `<button data-act="${act}" aria-label="${label}" ${on == null ? "" : `aria-pressed="${on}"`}>${icon(ic)}</button>`;
     const extra = [["dice", "Verras me"], ["walk", catwalk ? "Stop catwalk" : "Catwalk"], ...(host.onBackdrop ? [["photo", scenic ? "Terug naar mijn kamer" : "Achtergrond"]] : []), ...(host.onMe ? [["me", "Zo zie ik eruit"]] : []), ...(host.onLists ? [["lists", "Mijn lijsten"]] : []), ...(host.onSettings ? [["settings", "Instellen"]] : [])]; if (host.onAdd) extra.unshift(["add", "Nieuw kledingstuk"]);
-    topbar.innerHTML = `${open || kind ? b("close", "back", "Terug") : ""}<i></i>${host.onToday ? b("today", "photo", "Foto van wat ik vandaag draag") : ""}${b("more", "more", "Meer", more)}${more ? `<div class="wr-more">${extra.map(([k, t]) => `<button data-act="${k}">${icon(ICON[k] ? k : "plus")}${t}</button>`).join("")}</div>` : ""}`;
+    drawPhoto(); if (photo && photoOf(posing())?.status === "ready") extra.unshift(...(host.onPhotoNo ? [["again", "Nieuwe foto"], ["wrong", "Deze foto klopt niet"]] : []));
+    topbar.innerHTML = `${open || kind ? b("close", "back", "Terug") : ""}<i></i>${host.onPhoto && posing() ? `<div class="wr-view" role="group" aria-label="Hoe je het ziet"><button data-act="solid" aria-pressed="${!photo}">3D</button><button data-act="flat" aria-pressed="${photo}">Foto</button></div><i></i>` : ""}${host.onToday ? b("today", "photo", "Foto van wat ik vandaag draag") : ""}${b("more", "more", "Meer", more)}${more ? `<div class="wr-more">${extra.map(([k, t]) => `<button data-act="${k}">${icon(ICON[k] ? k : "plus")}${t}</button>`).join("")}</div>` : ""}`;
     const tab = TABS.find((t) => t[0] === kind), at = bar.querySelector(".wr-tray")?.scrollLeft || 0; let tray = "";
     if (tab) {
       const list = data.garments.filter((g) => g.img && tab[2].includes(g.kind)).sort((p, q) => !!p.dirty - !!q.dirty), redo = host.onOpen ? (data.redo || []).filter((g) => tab[2].includes(g.kind)) : [];
@@ -174,6 +178,20 @@ export function wardrobe(el, data, host = {}) {
     const row = bar.querySelector(".wr-tray"); if (row && row.dataset.k !== kind) row.scrollLeft = drawn === kind ? at : 0; drawn = kind;
   }
   let drawn = null;
+  // ---------- foto: dezelfde combinatie op een paspop, gemaakt op je eigen computer ----------
+  let photo = false, shown = "";
+  /** Wat er op de foto komt: een riem of handschoenen laten we weg. Null zolang er geen boven- en onderstuk is. */
+  const posing = () => { const g = [...worn.values()].map((w) => w.g); return g.some((x) => ["top", "knit", "jacket"].includes(x.kind)) && g.some((x) => x.kind === "bottom") ? g.map((x) => x.id).sort() : null; };
+  const photoOf = (ids) => ids && (data.photos || []).find((p) => p.items.length === ids.length && p.items.every((i) => ids.includes(i)));
+  function setPhoto(on) { const ids = posing(); photo = on; if (on) { if (open || catwalk) go(0); if (scenic) setScenic(false); if (!photoOf(ids)) host.onPhoto(ids, false); } draw(); }
+  function drawPhoto() {
+    const ids = photo && posing(); if (!ids) { photo = false; frame.hidden = true; shown = ""; return; }
+    const p = photoOf(ids), key = JSON.stringify([ids, p?.status, p?.url, data.maker]); frame.hidden = false; if (key === shown) return; shown = key;
+    if (p?.status === "ready" && p.url) { frame.innerHTML = `<img alt="Foto van je combinatie" src="${esc(p.url)}">`; frame.firstChild.onerror = () => { frame.innerHTML = `<div><b>De foto laden lukte niet</b></div>`; shown = ""; }; return; }
+    frame.innerHTML = p?.status === "wanted" || p?.status === "ready" ? data.maker === false ? `<div><b>Je foto komt zodra de computer aanstaat</b><span>Je hoeft niets te doen.</span></div>` : `<div><i></i><b>Je foto wordt gemaakt</b><span>Dat duurt ongeveer een minuut.</span></div>`
+      : p ? `<div><b>Deze foto klopte niet</b><span>In 3D zie je hem wel goed.</span><button class="wr-go" data-again>Probeer opnieuw</button></div>` : `<div><b>Hier is nog geen foto van</b><button class="wr-go" data-ask>Maak een foto</button></div>`;
+    frame.querySelector("button")?.addEventListener("click", (e) => host.onPhoto(ids, "again" in e.target.dataset));
+  }
   /** Tik in de rij: aan, of weer uit. Een los shirt kiezen doet de trui erover uit, anders zie je er niets van. */
   function pickOne(id) { const g = byId(id); if (!g) return; const w = [...worn].find(([, x]) => x.g.id === id); if (w) return off(w[0]); if (g.kind === "top" && worn.has("knit")) off("knit"); wear(id); }
   function showCard(g, actions) { card.hidden = false; card.innerHTML = `<div><b>${esc(g.name || "Nieuw stuk")}</b><span>${g.dirty ? "Ligt in de was" : g.note ? esc(g.note) : ""}</span></div>${actions.map(([k, t]) => `<button data-do="${k}">${t}</button>`).join("")}`; card.querySelectorAll("button").forEach((q) => { q.onclick = () => { card.hidden = true; const k = q.dataset.do; if (k === "off") off(slotOf(g)); else if (k === "open") host.onOpen?.(g.id); }; }); }
@@ -191,8 +209,8 @@ export function wardrobe(el, data, host = {}) {
     const q = e.target.closest("button"); if (!q) return; const { act: a, wear: id, redo, kind: k } = q.dataset; card.hidden = true;
     if (id) return pickOne(id); if (redo) return host.onOpen(redo);
     if (k) { const same = kind === k; if (open || catwalk || scenic) { if (scenic) setScenic(false); go(0); } kind = same ? null : k; more = false; tip.classList.remove("on"); return draw(); }
-    if (a === "more") { more = !more; return draw(); } if (more) { more = false; draw(); }
-    if (a === "close") { kind = null; go(0); } else if (a === "today") host.onToday(); else if (a === "lists") host.onLists(); else if (a === "settings") host.onSettings(); else if (a === "walk") { kind = null; if (catwalk) { catwalk = null; go(0); } else { go(0); catwalk = { t: 0 }; draw(); } } else if (a === "dice") surprise(); else if (a === "add") host.onAdd(); else if (a === "me") meSheet(); else if (a === "wear") host.onWear([...worn.values()].map((w) => w.g.id));
+    if (photo && ["walk", "photo", "me"].includes(a)) photo = false; if (a === "more") { more = !more; return draw(); } if (more) { more = false; draw(); }
+    if (a === "flat" || a === "solid") setPhoto(a === "flat"); else if (a === "again") host.onPhoto(posing(), true); else if (a === "wrong") host.onPhotoNo(posing()); else if (a === "close") { kind = null; go(0); } else if (a === "today") host.onToday(); else if (a === "lists") host.onLists(); else if (a === "settings") host.onSettings(); else if (a === "walk") { kind = null; if (catwalk) { catwalk = null; go(0); } else { go(0); catwalk = { t: 0 }; draw(); } } else if (a === "dice") surprise(); else if (a === "add") host.onAdd(); else if (a === "me") meSheet(); else if (a === "wear") host.onWear([...worn.values()].map((w) => w.g.id));
     else if (a === "photo") { if (scenic) setScenic(false); else if (data.backdrop) { backdrop(data.backdrop); card.hidden = false; card.innerHTML = `<div><b>Jouw achtergrond</b></div><button>Andere foto</button>`; card.querySelector("button").onclick = () => { card.hidden = true; host.onBackdrop((u) => backdrop(u)); }; } else host.onBackdrop((u) => { data.backdrop = u; backdrop(u); }); }
   };
   function setScenic(on) { scenic = on; kind = null; room.root.visible = !on; catcher.visible = on; if (on) { go(0); walkTo = new T.Vector3(0, 0, 0); } else { scene.background = wallColor; go(0); } draw(); }
@@ -279,7 +297,7 @@ export function wardrobe(el, data, host = {}) {
   return {
     /** Nieuwe gegevens uit de app: de kast past zich aan. Wat je aan het passen bent blijft aan, tenzij de app iets nieuws over vandaag weet. */
     update(next) { const was = data, news = next.wear && String(next.wear) !== String(was.wear || []); data = { ...data, ...next }; if (next.fit !== undefined && Math.abs(next.fit - (was.fit ?? .3)) > .01) reshape(); for (const [s, w] of [...worn]) { const g = byId(w.g.id); if (!g) off(s, true); else w.g = g; } if (next.head !== undefined && next.head !== was.head) putHead(next.head); if (next.me) { if (!head) skin.color.set(data.me.skin || SKINS[1]); hairMat.color.set(data.me.hair || HAIRS[1]); } layers(); settle(); if (news) dressAs(next.wear); draw(); if (next.backdrop && next.backdrop !== was.backdrop) backdrop(next.backdrop); },
-    open: go, wear, off, pick(k) { kind = k; draw(); }, get worn() { return [...worn.values()].map((w) => w.g.id); }, get state() { return { open, openK: { ...openK }, scenic, pieces: [...pieces.values()].map((p) => ({ id: p.g.id, n: p.home.n, how: p.home.how, ready: !!p.node })), at: me.position.toArray() }; },
+    photo: setPhoto, open: go, wear, off, pick(k) { kind = k; draw(); }, get worn() { return [...worn.values()].map((w) => w.g.id); }, get state() { return { photo, open, openK: { ...openK }, scenic, pieces: [...pieces.values()].map((p) => ({ id: p.g.id, n: p.home.n, how: p.home.how, ready: !!p.node })), at: me.position.toArray() }; },
     /** Voor tests: een aantal tellen vooruit, zonder op het scherm te wachten. */
     advance(s) { size(); for (let i = 0; i < s * 30; i++) step(1 / 30); gl.render(scene, cam); }, screen(id) { const n = pieces.get(id)?.node; if (!n) return null; const v = n.getWorldPosition(new T.Vector3()).project(cam), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; },
     figureAt(y = 1.2) { const v = new T.Vector3(me.position.x, y, me.position.z).project(cam), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; }, surprise,

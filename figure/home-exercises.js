@@ -6,8 +6,7 @@
 // - bovenbenen achter: PMC5534144 (brug met je voeten verder weg) en het onderzoek naar glijdende been-curls (OAJSM 2015)
 // - buik: Comfort 2011 en Ekstrom 2007 (plank en zijplank). De bergbeklimmer staat daarom bij buik, niet bij bovenbenen.
 // move: knee = benen buigen, hip = heup, push = duwen, pull = trekken, core = romp. easy en hard: een andere oefening, of een tip als er geen oefening voor is.
-const x = (name, move, main, help, goal, how, wrong, easy, hard, more = {}) => ({ name, move, use: { ...Object.fromEntries(main.split(" ").map((k) => [k, 1])), ...Object.fromEntries((help ? help.split(" ") : []).map((k) => [k, .5])) }, goal, how, wrong, easy, hard, dose: "8 tot 12 keer", gear: [], ...more });
-const S = { sides: true }, HOLD = { dose: "20 tot 40 seconden" }, JUMP = { jump: true, dose: "10 tot 20 seconden" };
+import { BUY, GROUP, MORE, x, S, HOLD, JUMP } from "./more-exercises.js";
 
 export const HOME = {
   // Bovenbenen voor
@@ -76,7 +75,13 @@ export const HOME = {
   stepUp: x("Opstapje op de trap", "knee", "quads glutes", "hamstrings calves", "Traplopen, klimmen en heuvels.", ["Zet één voet helemaal op de tree.", "Duw je omhoog met dat been.", "Zet je andere voet erbij.", "Stap rustig met hetzelfde been terug."], ["Je zet af met je achterste voet.", "Je knie zakt naar binnen."], "airSquat", "backLunge", { ...S, gear: ["trap"] }),
   skater: x("Schaatssprong", "knee", "quads glutes", "calves hamstrings core", "Explosief opzij, zoals op het hockeyveld.", ["Sta op één been, licht gebogen.", "Spring opzij en land op je andere been.", "Vang je landing zacht op.", "Hou even je balans en spring terug."], ["Je landt met een rechte knie.", "Je knie valt naar binnen."], "Spring minder ver.", "Spring verder.", { ...JUMP, tough: true }),
   jumpSquat: x("Squat met sprong", "knee", "quads glutes", "calves hamstrings", "Snelle kracht voor sprinten.", ["Zak in een halve squat.", "Spring recht omhoog.", "Land zacht op je voorvoet en buig meteen je knieën.", "Ga pas verder als je stil staat."], ["Je landt hard.", "Je knieën vallen naar binnen."], "airSquat", "Spring hoger.", { ...JUMP, tough: true }),
+  ...MORE,
 };
+// group: de naam van de beweging waar een oefening een vorm van is.
+for (const [name, keys] of Object.entries(GROUP)) for (const k of keys.split(" ")) HOME[k].group = name;
+/** Is dit een vorm van dezelfde beweging? */
+export const family = (k) => HOME[k]?.group || k;
+export { BUY };
 
 // Rekken en losmaken. loose: bewegend, voor je training. De rest hou je rustig vast.
 const r = (name, main, feel, how, wrong, more = {}) => ({ name, use: Object.fromEntries(main.split(" ").map((k, i) => [k, i ? .5 : 1])), goal: feel, how, wrong: [...wrong, "Je veert. Hou het rustig en stop bij pijn."].slice(0, 3), dose: "20 tot 30 seconden", gear: [], stretch: true, ...more });
