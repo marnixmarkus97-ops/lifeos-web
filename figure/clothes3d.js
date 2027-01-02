@@ -1,8 +1,9 @@
 // Kleding in 3D. Van een uitgesneden foto worden drie dingen gemaakt:
 // 1. een stuk dat om het lijf valt (een schil met de foto erop), 2. een opgevouwen stuk voor op de plank, 3. een los stuk om vast te pakken of op te hangen.
 import * as T from "./three.js";
-import { shape, melt, BASE, MUSCLE as STRONG, GROUPS, SHOULDER, ELBOW, WRIST, HIP, KNEE, ANKLE } from "./figure.js";
-import { grow } from "./fit.js";
+import { shape, melt } from "./figure.js";
+import { bodyOf, topology, hang, along, armPart, SKIN } from "./body.js";
+import { hairOf } from "./head.js";
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, soft = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const curve = (y, pts) => { if (y <= pts[0][0]) return pts[0][1]; for (let i = 1; i < pts.length; i++) if (y < pts[i][0]) return mix(pts[i - 1][1], pts[i][1], soft(pts[i - 1][0], pts[i][0], y)); return pts[pts.length - 1][1]; };
@@ -37,61 +38,62 @@ export function cutOf(g, ratio = 1.8) {
 export const slotOf = (g) => (g.kind === "other" ? (["cap", "beanie"].includes(cutOf(g)) ? "head" : cutOf(g) === "scarf" ? "neck" : null) : SLOTS[g.kind]);
 
 // ---------- schillen om het lijf ----------
-// Dit figuur is geen spiermannetje: de schouders zijn rustiger dan in figure.js, anders krijgt elke trui pofmouwen.
-const MUSCLE = STRONG.map((p) => (GROUPS[p.g] === "shoulders" && p.c ? { ...p, c: [p.c[0] - .012, p.c[1] - .006, p.c[2]], r: p.r.map((v) => v * .88) } : p));
-const partsOf = (...b) => [...BASE, ...MUSCLE].filter((p) => b.includes(p.bone));
-const TORSO = partsOf(0, 1, 2), ARMS = partsOf(4, 6).filter((p) => !(p.a && p.a[1] < WRIST[1] + .001)), LEGS = partsOf(0, 8, 10), FEET = partsOf(12), HEAD = partsOf(3);
-const near = (parts, x, y, z, k = .035) => { let d = 1; for (const p of parts) d = melt(d, shape(p, x, y, z), k); return d; };
+// B is het lijf waar alles omheen valt. Verandert je bouw, dan worden alle stukken opnieuw om het nieuwe lijf gelegd.
+let B = null, SHOULDER, ELBOW, WRIST, HIP, KNEE, ANKLE, ARM_DIR;
 const oval = (x, z, rx, rz, cz = 0) => { z -= cz; const k = Math.hypot(x / rx, z / rz), q = Math.hypot(x / (rx * rx), z / (rz * rz)); return q < 1e-6 ? -rz : (k * (k - 1)) / q; };
-const egg = (x, y, z, c, r) => shape({ c, r }, x, y, z), cap = (x, y, z, a, b, ra, rb) => shape({ a, b, ra, rb }, x, y, z);
+const egg = (x, y, z, c, r) => shape({ c, r }, x, y, z), cap = (x, y, z, a, b, ra, rb) => shape({ a, b, ra, rb }, x, y, z), meltMax = (a, b, k) => -melt(-a, -b, k);
 let part = 0; // bij welk deel dit punt hoort: 0 romp, 1 mouw, 2 kraag, 3 capuchon
 let edge = false; // waar is wanneer dit punt op een open rand ligt (zoom, mouw, hals)
 let rim = -1; // hoe ver dit punt van een open rand ligt; 0 is precies erop
 const trim = (d, plane) => { if (plane > rim) rim = plane; if (plane > d - .001) { edge = true; return Math.max(d, plane); } return d; };
+/** Een koker met op elke hoogte de omvang uit een tabel van body.js. */
+const tubeOf = (t, x, y, z, off, two) => { const a = along(t, y, 0), f = along(t, y, 1), b = along(t, y, 2), l = two ? along(t, y, 3) : -a; return oval(x - (a + l) / 2, z, (a - l) / 2 + off, (f - b) / 2 + off, (f + b) / 2); };
+const SLOPE = { slim: .8, normal: .1, wide: .02 }, LEG = { slim: .6, normal: .085, wide: .012 };
 
-const hips = (...p) => over(...p); let over = null;
+let over = null;
 function upper(o) {
-  const off = o.off, arm = [ELBOW[0] - SHOULDER[0], ELBOW[1] - SHOULDER[1], ELBOW[2] - SHOULDER[2]], L = Math.hypot(...arm), W = Math.hypot(WRIST[0] - ELBOW[0], WRIST[1] - ELBOW[1]);
+  const off = o.off, arm = [ELBOW[0] - SHOULDER[0], ELBOW[1] - SHOULDER[1]], L = Math.hypot(...arm), W = Math.hypot(WRIST[0] - ELBOW[0], WRIST[1] - ELBOW[1]), T = (o.tube = hang(B.torso, 1.33, o.jacket ? Math.min(.1, SLOPE[o.fit]) : SLOPE[o.fit])), N = B.collar, zb = along(B.torso, 1.42, 2) + .1;
   return (x0, y, z) => {
-    edge = false; part = 0; rim = -1; const x = Math.abs(x0);
+    edge = false; part = 0; rim = -1; const x = Math.abs(x0), sep = B.split(y), t = ((x - SHOULDER[0]) * arm[0] + (y - SHOULDER[1]) * arm[1]) / L;
     // Plooien: klein, maar het verschil tussen verf en stof.
-    const fold = o.fold * (Math.sin(y * 41 + x0 * 17 + Math.sin(z * 30) * 1.4) * soft(1.24, .98, y) + .7 * Math.sin((x0 * 26 - y * 30)) * soft(.13, .3, x));
-    const tube = Math.max(oval(x, z, curve(y, [[.7, .178], [.95, .172], [1.1, .158], [1.3, .176], [1.42, .17], [1.5, .1]]) + off, curve(y, [[.7, .135], [.95, .13], [1.1, .115], [1.3, .13], [1.42, .1], [1.5, .06]]) + off, -.008), y - 1.5 - off * .5);
-    let d = melt(tube, near(TORSO, x, y, z) - off - .006, .05);
-    // De stof loopt strak van je hals naar je schouder, zonder kuiltje ertussen.
-    d = melt(d, cap(x, y, z, [.05, 1.478, -.02], [SHOULDER[0] - .014, 1.446, -.012], .034 + off * .7, .043 + off * .6), .05);
-    if (o.sleeve > 0) {
-      const t = ((x - SHOULDER[0]) * arm[0] + (y - SHOULDER[1]) * arm[1]) / L, r = o.sleeve > 1 ? .005 : .012;
-      let s = cap(x, y, z, [SHOULDER[0] - .004, SHOULDER[1] - .006, SHOULDER[2]], ELBOW, .047 + off * .6 + r * .5, .046 + off * .75 + r);
-      if (o.sleeve > 1) s = melt(s, cap(x, y, z, ELBOW, WRIST, .045 + off * .75, .034 + off * .7), .03);
-      s = melt(s, near(ARMS, x, y, z, .03) - off * .8 - .006, .03);
-      s = trim(s, t - (o.sleeve > 1 ? L + W * .98 : L * .74)); const e = edge, plane = rim; if (s < d) part = x > .168 ? 1 : 0; d = melt(d, s, .028); if (e && d < s - .004) edge = false; rim = part === 1 ? plane : -1;
-    } else d = trim(d, x - .19 - off * .3 + Math.max(0, 1.36 - y) * -1);
-    d += fold; { const e = edge, r = rim, h = hips(x0, y, z) - off * .5 - .012 + soft(.9, 1.02, y) * .045; edge = e; rim = r; if (y < 1.03) d = melt(d, h, .03); } // valt over de broek, nooit erin
-    if (o.rib) d += soft(o.hem + .085, o.hem + .035, y) * (x < .23 ? 1 : 0) * (.01 + .0015 * Math.sin(Math.atan2(z, x0) * 74));
+    const inArm = soft(sep - .02, sep + .03, x), elbow = Math.exp(-(((t - L) / .05) ** 2));
+    const fold = o.fold * ((Math.sin(y * 41 + x0 * 17 + Math.sin(z * 30) * 1.4) * soft(1.24, .98, y)) * (1 - inArm) + inArm * (.55 * Math.sin(t * 52 + z * 24) * soft(.05, .2, t) + .8 * elbow * Math.sin(t * 120 + z * 30)) + .5 * Math.sin(x0 * 60 + y * 30) * Math.exp(-(((x - sep) / .05) ** 2) - ((y - 1.36) / .06) ** 2));
+    const loose = o.sleeve > 1 ? .004 + off * .25 * soft(0, .2, t) - (o.rib || o.jacket ? .006 * soft(L + W * .78, L + W * .9, t) : 0) : .006 + .012 * soft(.02, L * .7, t), pad = (off + inArm * loose) * (1 - .45 * soft(1.4, 1.48, y));
+    let d = B.soft(x, y, z) - pad - .002;
+    d = melt(d, Math.max(tubeOf(T, x, y, z, off), y - 1.37), .045); d = Math.min(d, B.near(x, y, z) - .003 - pad * .7);
+    d = Math.max(d, y - 1.55 - N.y + (z - N.z) * .35);
+    if (x > sep && y < 1.5) { part = x > sep + .012 || y > 1.3 ? 1 : 0; if (o.sleeve > 0) d = trim(d, t - (o.sleeve > 1 ? L + W * .98 : L * .72)); }
+    if (!o.sleeve) { part = 0; d = trim(d, x - Math.min(sep, SHOULDER[0] - .028) - off * .3); }
+    if (part !== 1) rim = -1;
+    d += fold; { const e = edge, r = rim, q = part, h = y < 1.05 ? over(x0, y, z) - off * .5 - .01 + soft(.9, 1.02, y) * .045 : 9; edge = e; rim = r; part = q; if (y < 1.03 && x < sep) d = melt(d, h, .02); } // valt over de broek, nooit erin
+    if (o.rib && x < sep) d += soft(o.hem + .085, o.hem + .035, y) * (.008 + .0015 * Math.sin(Math.atan2(z, x0) * 74));
     const add = (q, p, k) => { if (q < d) { part = p; edge = false; } d = melt(d, q, k); };
-    const rr = Math.hypot(x, (z + .012) * .95), ribs = .0012 * Math.sin(Math.atan2(z, x0) * 60);
-    if (o.neck === "collar") {
-      // Een staand boordje met de kraag eroverheen gevouwen, en een open bovenste knoop.
-      add(Math.max(cap(x, y, z, [0, 1.44, -.02], [0, 1.56, -.006], .084, .077), y - 1.55), 2, .015); d = trim(d, y - 1.545 - Math.max(0, -z) * .15);
-      const open = o.neck === "collar" && z > 0 ? .01 + Math.max(0, 1.555 - y) * .42 - x : -1, t = clamp((1.553 - y) / .066);
-      add(Math.max((rr - mix(.084, .122 + off * .5, t)) * .8, y - 1.553, 1.492 - soft(.02, .09, z) * .022 - y, open), 2, .004);
-      d = trim(d, -Math.max(x - Math.max(0, (y - 1.44) * .3), .02 - z, 1.44 - y));
-    } else if (o.neck === "roll") {
-      // De col is omgeslagen: een hoge koker met een dikkere rand eromheen.
-      add(Math.max(cap(x, y, z, [0, 1.45, -.018], [0, 1.57, -.004], .08 + off * .3, .072), y - 1.572), 2, .012);
-      add(Math.max(cap(x, y, z, [0, 1.48, -.016], [0, 1.58, -.003], .094, .083) + ribs, y - 1.575, 1.507 - y + z * .12), 2, .004); d = trim(d, y - 1.572);
-    } else if (o.neck === "stand" || o.neck === "halfzip") {
-      add(Math.max(cap(x, y, z, [0, 1.44, -.02], [0, 1.57, -.006], .09 + off * .3, .082 + off * .3), y - 1.553), 2, .015); d = trim(d, y - 1.55 + Math.max(0, z) * .12);
-      if (o.neck === "halfzip") d = trim(d, -Math.max(x - Math.max(0, (y - 1.42) * .24), .02 - z, 1.42 - y));
-    } else if (o.neck === "v") d = trim(d, -Math.min(egg(x, y, z, [0, 1.555, .004], [.088 + off * .5, .078, .1]), Math.max(x - Math.max(0, (y - 1.375) * .52), .015 - z, 1.375 - y)));
-    else d = trim(d, -egg(x, y, z, [0, 1.555, .012], [.088 + off * .5, .082, .1]));
+    // De hals rekent in maten van een gewone nek; N zet die om naar de nek van dit lijf.
+    const nx = x / N.w, ny = y - N.y, nz = (z - N.z) / N.d - .01, rr = Math.hypot(nx, (nz + .012) * .95), ribs = .0012 * Math.sin(Math.atan2(nz, x0) * 60);
+    if (y > 1.3) {
+      if (o.neck === "collar") {
+        // Een staand boordje met de kraag eroverheen gevouwen, en een open bovenste knoop.
+        add(Math.max(cap(nx, ny, nz, [0, 1.44, -.02], [0, 1.56, -.006], .084, .077), ny - 1.55), 2, .015); d = trim(d, ny - 1.545 - Math.max(0, -nz) * .15);
+        const open = nz > 0 ? .01 + Math.max(0, 1.555 - ny) * .42 - nx : -1, t = clamp((1.553 - ny) / .066);
+        add(Math.max((rr - mix(.084, .122 + off * .5, t)) * .8, ny - 1.553, 1.492 - soft(.02, .09, nz) * .022 - ny, open), 2, .004);
+        d = trim(d, -Math.max(nx - Math.max(0, (ny - 1.44) * .3), .02 - nz, 1.44 - ny));
+      } else if (o.neck === "roll") {
+        // De col is omgeslagen: een hoge koker met een dikkere rand eromheen.
+        add(Math.max(cap(nx, ny, nz, [0, 1.45, -.018], [0, 1.57, -.004], .08 + off * .3, .072), ny - 1.572), 2, .012);
+        add(Math.max(cap(nx, ny, nz, [0, 1.48, -.016], [0, 1.58, -.003], .094, .083) + ribs, ny - 1.575, 1.507 - ny + nz * .12), 2, .004); d = trim(d, ny - 1.572);
+      } else if (o.neck === "stand" || o.neck === "halfzip") {
+        add(Math.max(cap(nx, ny, nz, [0, 1.44, -.02], [0, 1.57, -.006], .09 + off * .3, .082 + off * .3), ny - 1.553), 2, .015); d = trim(d, ny - 1.55 + Math.max(0, nz) * .12);
+        if (o.neck === "halfzip") d = trim(d, -Math.max(nx - Math.max(0, (ny - 1.42) * .24), .02 - nz, 1.42 - ny));
+      } else if (o.neck === "v") d = trim(d, -Math.min(egg(nx, ny, nz, [0, 1.555, .004], [.088 + off * .5, .078, .1]), Math.max(nx - Math.max(0, (ny - 1.375) * .52), .015 - nz, 1.375 - ny)));
+      else { d = trim(d, ny - (o.hood ? 1.494 : 1.508) - nx * nx * 3.2); d = trim(d, -egg(nx, ny, nz, [0, 1.555, .012], [.086 + off * .5, .08, .1])); if (!o.hood) { const e = egg(nx, ny, nz, [0, 1.555, .012], [.086 + off * .5, .08, .1]); d -= .0022 * soft(.02, .014, e); } } // een boordje langs de hals
+      d = Math.max(d, ny - 1.58);
+    }
     if (o.pocket && z > 0) d -= .008 * soft(.142, .13, x + Math.max(0, y - .985) * .55) * soft(.925, .937, y) * soft(1.1, 1.088, y);
-    if (o.hood) {
+    if (o.hood && y > 1.28) {
       // De capuchon hangt open op de rug: een rol stof om de hals die naar achteren dikker wordt, met de zak eronder.
-      const b = soft(.07, -.075, z), roll = Math.hypot((Math.hypot(x, z + .02) - mix(.082, .1, b) - off * .4) * .85, y - mix(1.468, 1.522, b)) - mix(.0165, .034, b);
-      const bag = egg(x, y, z, [0, 1.425 + x * x * 2.2, -.132 - off], [.128, .098, .05]);
-      let h = melt(roll, bag, .035); h = Math.max(h, -egg(x, y, z, [0, 1.555, -.1 - off * .5], [.062, .058, .034]));
+      const hz = z - zb, b = soft(.07, -.075, nz), roll = Math.hypot((Math.hypot(nx, nz + .02) - mix(.074, .098, b) - off * .25) * .85, ny - mix(1.478, 1.522, b)) - mix(.0165, .034, b);
+      const bag = egg(x, ny, hz, [0, 1.425 + x * x * 2.2, -.098 - off], [.125, .095, .046]);
+      let h = melt(roll, bag, .035); h = Math.max(h, -egg(x, ny, hz, [0, 1.555, -.1 - off * .5], [.062, .058, .034]));
       if (h < d) edge = false; add(h + .0018 * Math.sin(y * 70 + x * 40), 3, .006);
     }
     if (o.open) { const w = .028 + Math.max(0, y - 1.05) * .09; d = trim(d, -Math.max(x - w, .015 - z)); }
@@ -99,39 +101,35 @@ function upper(o) {
   };
 }
 function lower(o) {
+  const L = hang(B.leg, .8, LEG[o.fit || "normal"]), T = B.torso;
   return (x0, y, z) => {
-    edge = false; rim = -1; const x = Math.abs(x0), off = o.off;
-    let d = melt(cap(x, y, z, [HIP[0] + .004, HIP[1], -.004], [KNEE[0] + .003, KNEE[1], 0], .092 + off, .064 + off + (o.wide || 0)), cap(x, y, z, KNEE, [ANKLE[0], .03, -.008], .064 + off + (o.wide || 0), .054 + off), .02);
-    d = melt(d, near(LEGS, x, y, z, .03) - off - .004, .02);
-    d = melt(d, Math.max(oval(x, z, .158 + off, .118 + off, -.01), y - 1.03, .86 - y), .05);
+    edge = false; rim = -1; const x = Math.abs(x0), off = o.off; if (x > B.split(y) + .01) return .05;
+    let d = B.soft(x, y, z) - off - .002; if (!o.tight) d = melt(d, Math.max(tubeOf(L, x, y, z, off, true), y - .83), .02);
+    d = melt(d, Math.max(tubeOf(T, x, y, z, off), y - 1.03, .87 - y), .04); d = Math.min(d, B.near(x, y, z) - .0025 - off * .6);
     if (o.fold) d += o.fold * (Math.sin(y * 62 + z * 22 + x0 * 9) * (soft(.3, .1, y) + .35 * soft(.12, 0, Math.abs(y - .5))) + .5 * Math.sin(y * 34 - x * 40) * soft(.72, .86, y));
     return trim(trim(d, y - o.top), o.hem - y);
   };
 }
-over = lower({ off: .008, top: 1.01, hem: .55, fold: 0 });
-function feet(o) {
+/** Een sporttopje: het ondergoed van het vrouwenlijf. */
+function bra() {
   return (x0, y, z) => {
-    edge = false; const x = Math.abs(x0);
-    let d = near(FEET, x, y, z, .03) - .013; d = melt(d, cap(x, y, z, [.1, .06, -.02], [.1, o.top - .03, -.012], .049, o.boot ? .058 : .047), .025);
-    d = melt(d, egg(x, y, z, [.108, .02, .055], [.05, .022, .142]), .012); // zool
-    return trim(trim(d, .001 - y), y - o.top);
+    edge = false; rim = -1; const x = Math.abs(x0); let d = Math.min(B.near(x, y, z) - .003, melt(B.soft(x, y, z) - .005, Math.max(tubeOf(B.torso, x, y, z, -.004), Math.abs(y - 1.27) - .07), .03));
+    d = trim(d, x - .118 - Math.max(0, 1.4 - y) * .55); d = trim(d, x - B.split(y) + .004); return trim(trim(d, 1.165 - y), -egg(x, y, z, [0, 1.53, 0], [.084, .13, .2]));
   };
 }
-/** Jouw lijf: rustiger dan het spiermannetje, en met meer tekening naarmate je fitter bent. */
-const TRUNK = BASE.filter((p) => !(p.bone === 6 && p.a[1] < WRIST[1] + .001)), D3 = [.42, -.9075], OUT = [.9075, .42];
-const THROAT = TRUNK.filter((p) => p.bone !== 3 || p.rb === .059);
-const skinField = (head) => (x0, y, z) => {
-  edge = false; const x = Math.abs(x0), k = clamp((figure - .3) / .7); let d = melt(near(head ? TRUNK : THROAT, x, y, z, .04), near(MUSCLE, x, y, z, mix(.05, .018, k)) + mix(.007, .001, k), mix(.04, .018, k));
-  d = melt(d, Math.max(oval(x, z, .134, .09), Math.abs(y - 1.15) - .15), .05); return head ? d : Math.max(d, y - 1.635);
-};
-const FINGERS = [[.031, .082, .15, .0088], [.0105, .088, .163, .0092], [-.0105, .086, .154, .0088], [-.03, .08, .134, .0078]];
-function hands(x0, y, z) {
-  edge = false; const rx = Math.abs(x0) - WRIST[0], ry = y - WRIST[1], a = rx * D3[0] + ry * D3[1], o = rx * OUT[0] + ry * OUT[1];
-  let d = shape({ c: [.05, 0, 0], r: [.053, .0175, .042] }, a, o, z); d = melt(d, cap(a, o, z, [-.03, 0, 0], [.02, 0, 0], .0245, .0225), .02);
-  for (const [fz, s, e, r] of FINGERS) { const m = (s + e) / 2 + .004; d = melt(d, Math.min(cap(a, o, z, [s - .02, 0, fz * .85], [m, -.004, fz], r + .001, r), cap(a, o, z, [m, -.004, fz], [e, -.018, fz * .94], r, r * .82)), .007); }
-  return melt(d, Math.min(cap(a, o, z, [.022, -.002, .026], [.062, -.012, .053], .0125, .0105), cap(a, o, z, [.062, -.012, .053], [.092, -.02, .055], .0105, .0085)), .01);
+function feet(o) {
+  const [hx, hz] = B.heel, [tx, tz] = B.toe, dx = tx - hx, dz = tz - hz, D = Math.hypot(dx, dz), a = [hx + (dx / D) * .034, hz + (dz / D) * .034], l = D - .034 - .04;
+  return (x0, y, z) => {
+    edge = false; rim = -1; const x = Math.abs(x0), px = x - a[0], pz = z - a[1], t = clamp((px * dx + pz * dz) / D / l, 0, 1), flat = Math.hypot(px - (dx / D) * l * t, pz - (dz / D) * l * t) - curve(t, [[0, .039], [.35, .04], [.75, .05], [1, .046]]);
+    const h = curve(t, [[0, .094], [.22, .096], [.55, .078], [1, .05]]); let d = meltMax(flat - .002, y - h, .045);
+    d = melt(d, B.soft(x, y, z) - .009, .02); d = melt(d, cap(x, y, z, [ANKLE[0], .07, ANKLE[2] - .012], [ANKLE[0], o.top, ANKLE[2] - .012], .046, o.boot ? .06 : .045), .02);
+    d = Math.min(d, Math.max(flat - .006, y - .024 - .005 * soft(.6, 1, t))); // zool
+    return trim(trim(d, .001 - y), y - o.top - Math.max(0, .03 - Math.abs(z - ANKLE[2])) * .0);
+  };
 }
-const hairLine = (x, y, z) => 1.705 + .72 * z + .35 * Math.abs(x) * (z < .02 ? -1 : .1) - y;
+const hairLine = (x, y, z) => { const a = Math.abs(x), L = z > 0 ? 1.7 + .78 * z - .1 * a : 1.7 + .78 * z + (z > -.04 ? .006 : 0); return mix(L, Math.max(L, 1.706), soft(-.05, -.03, z)) + .0016 * Math.sin(x * 420 + y * 300) + .0012 * Math.sin(x * 910 - z * 700) - y; };
+/** Hoofddeksels rekenen in maten van een gewoon hoofd; dit zet een punt op jouw hoofd daarnaar om. */
+const inHead = (f) => (x, y, z) => { const H = B.skull; return f(x / H.w, 1.794 + (y - H.top) / H.h, (z - H.z) / H.d - .004) * H.s; };
 // ---------- pet: een bol van zes banen die over je hoofd zit, een knoopje erop en een klep die aan de zijkanten naar beneden buigt ----------
 const PET = { c: [0, 1.722, -.012], r: [.1, .104, .119], top: 1.826 }, petRim = (z) => 1.714 + .13 * z, petFront = (x) => -.012 + .119 * Math.sqrt(Math.max(0, 1 - (x / .1) ** 2));
 const petBall = (x, y, z) => egg(x, y, z, PET.c, [PET.r[0], PET.r[1] - .012 * soft(.0, .1, z) + .004, PET.r[2]]);
@@ -148,32 +146,36 @@ function petUv(x, y, z) {
   const brim = z > .05 && petBall(Math.abs(x), y, z) > .0035 && y < petRim(.1) + .016;
   return brim ? [.5 + (.46 * x) / .083, .375 - .35 * clamp((z - petFront(Math.min(Math.abs(x), .09))) / (.176 - petFront(Math.min(Math.abs(x), .09))))] : [.5 + (.472 * x) / .1, .4 + .6 * clamp((y - petRim(z)) / (PET.top - petRim(z)))];
 }
-const ALL = [0, 1, 2, 3, 4, 6, 8, 10, 12];
-const CUTS = {
-  me: { f: skinField(true), y: [-.03, 1.84], x: .5, bones: ALL }, neck: { f: skinField(false), y: [-.03, 1.65], x: .5, bones: ALL }, hands: { f: hands, y: [.765, 1], x: .56, bones: [6], fine: .0055 },
-  boxer: { f: lower({ off: .003, top: .985, hem: .735, fold: .0015 }), y: [.71, 1.01], x: .22, bones: [0, 8] },
-  shoes: { f: feet({ top: .1 }), y: [-.015, .13], x: .2, bones: [12, 10] },
-  boots: { f: feet({ top: .24, boot: true }), y: [-.015, .27], x: .2, bones: [12, 10] },
-  hair: { f: (x, y, z) => { edge = false; return Math.max(egg(x, y, z, [0, 1.712, -.012], [.094, .104, .11]) + .0025 * Math.sin(x * 160 + z * 60), hairLine(x, y, z)); }, y: [1.6, 1.84], x: .13, bones: [3] },
-  longhair: { f: (x, y, z) => { edge = false; return melt(Math.max(egg(x, y, z, [0, 1.712, -.012], [.097, .106, .113]), hairLine(x, y, z)), egg(x, y, z, [0, 1.6, -.075], [.098, .135, .048]), .04) + .0025 * Math.sin(x * 160); }, y: [1.44, 1.84], x: .14, bones: [3] },
-  cap: { f: pet, y: [1.67, 1.85], x: .125, bones: [3], z: .215, fine: .0052, uv: petUv },
-  beanie: { f: (x, y, z) => { edge = false; return Math.max(egg(x, y, z, [0, 1.735, -.012], [.1, .118, .117]) + .002 * Math.sin(y * 180), 1.722 + .18 * z - y); }, y: [1.66, 1.88], x: .14, bones: [3] },
-  scarf: { f: (x, y, z) => { edge = false; return melt(Math.max(Math.abs(Math.hypot(x, (z + .005) * .95) - .085) - .028, Math.abs(y - 1.505 - z * -.25) - .04), egg(x0(x, .045), y, z, [0, 1.34, .118], [.04, .15, .018]), .02) + .003 * Math.sin(y * 90 + x * 30); }, y: [1.16, 1.6], x: .17, bones: [2, 3] },
+const HEADWEAR = {
+  cap: { f: pet, y: [1.67, 1.85], x: .125, z: .215, fine: .0052, uv: petUv },
+  beanie: { f: (x, y, z) => { edge = false; return Math.max(egg(x, y, z, [0, 1.735, -.012], [.1, .118, .117]) + .002 * Math.sin(y * 180), 1.722 + .18 * z - y); }, y: [1.66, 1.88], x: .14, z: .19 },
 };
-const x0 = (x, at) => x - at;
-const HEM = { top: [.93, .855, .74, .54], shirt: [.92, .83, .74, .54], knit: [.95, .885, .75, .54], jacket: [.95, .84, .7, .52] }, OFF = { top: .004, shirt: .008, knit: .014, jacket: .028 };
+/** De vaste vormen; ze worden gemaakt zodra ze nodig zijn, om het lijf van nu. */
+const FIXED = {
+  boxer: () => ({ f: lower({ off: .002, top: .985, hem: .735, fold: .0008, tight: true }), y: [.71, 1.01], x: .28 }),
+  bra: () => ({ f: bra(), y: [1.14, 1.5], x: .26 }),
+  shoes: () => ({ f: feet({ top: .1 }), y: [-.015, .13], x: .28, z: .25, shoe: true, fine: .0058 }),
+  boots: () => ({ f: feet({ top: .24, boot: true }), y: [-.015, .27], x: .28, z: .25, shoe: true, fine: .0065 }),
+  cap: () => headwear("cap"), beanie: () => headwear("beanie"),
+  scarf: () => { const N = B.collar, front = along(B.torso, 1.34, 1) + .012; return { f: (x, y0, z0) => { edge = false; const y = y0 - N.y, z = (z0 - N.z) / N.d - .01; return melt(Math.max(Math.abs(Math.hypot(x / N.w, (z + .005) * .95) - .088) - .028, Math.abs(y - 1.512 - z * -.25) - .04), Math.max(egg(x - .045, y, z0, [0, 1.34, front], [.042, .16, .02]), B.near(x, y0, z0) * -1 + .002), .02) + .003 * Math.sin(y * 90 + x * 30); }, y: [1.16, 1.66], x: .17, bones: [2, 3] }; },
+};
+function headwear(k) { const c = HEADWEAR[k], H = B.skull, Y = (y) => H.top + (y - 1.794) * H.h, Z = (z) => (z + .004) * H.d + H.z, f = inHead(c.f); return { ...c, f, y: c.y.map(Y), x: c.x * H.w, z: Z(c.z), zb: -Z(-.17), head: true, ...(c.uv && { uv: (x, y, z) => c.uv(x / H.w, 1.794 + (y - H.top) / H.h, (z - H.z) / H.d - .004) }) }; }
+let CUTS = {};
+const HEM = { top: [.93, .855, .74, .54], shirt: [.92, .83, .74, .54], knit: [.95, .885, .75, .54], jacket: [.95, .84, .7, .52] }, OFF = { top: .004, shirt: .008, knit: .01, jacket: .022 };
 /** De vorm achter een sleutel; samengestelde vormen worden bij het eerste gebruik gemaakt. */
 function cutAt(key) {
   if (CUTS[key]) return CUTS[key];
+  if (FIXED[key]) return (CUTS[key] = FIXED[key]());
   const [base, ...p] = key.split("|");
-  if (base === "trousers" || base === "shorts") { const w = { slim: -.003, wide: .014 }[p[0]] || 0; return (CUTS[key] = base === "shorts" ? { f: lower({ off: .012, top: 1.025, hem: .53, fold: .004, wide: .012 + w }), y: [.51, 1.05], x: .26, bones: [0, 8, 10] } : { f: lower({ off: .006 + w * .4, top: 1.025, hem: .052, fold: .005, wide: Math.max(0, w) }), y: [.03, 1.05], x: .25, bones: [0, 8, 10] }); }
+  if (base === "trousers" || base === "shorts") { const fit = p[0] || "normal"; return (CUTS[key] = base === "shorts" ? { f: lower({ off: .01, top: 1.025, hem: .53, fold: .0035, fit: fit === "slim" ? "normal" : "wide" }), y: [.51, 1.05], x: .29 } : { f: lower({ off: fit === "slim" ? .004 : .006, top: 1.025, hem: .05, fold: .0045, fit }), y: [.03, 1.05], x: .29 }); }
   const [neck, sleeve, length, fit, front, hood, pocket] = p, off = Math.max(.003, OFF[base] + ({ slim: -.004, wide: .011 }[fit] || 0)), hem = HEM[base][FORM.length.indexOf(length)], arm = FORM.sleeve.indexOf(sleeve);
-  return (CUTS[key] = { upper: true, open: front === "open", off, hem, arm, neck, hood: !!hood, f: upper({ off, hem, sleeve: arm, neck, hood: !!hood, pocket: !!pocket, open: front === "open", rib: base === "knit", fold: base === "top" ? .0035 : .0045 }), y: [hem - .025, 1.6], x: [.33, .43, .5][arm], z: hood ? .21 : .19, bones: neck === "roll" ? [0, 1, 2, 3, 4, 6] : [0, 1, 2, 4, 6] });
+  const o = { off, hem, sleeve: arm, neck, hood: !!hood, pocket: !!pocket, open: front === "open", rib: base === "knit", jacket: base === "jacket", fit, fold: base === "top" ? .0028 : .004 }, f = upper(o);
+  return (CUTS[key] = { upper: true, tube: o.tube, open: front === "open", off, hem, arm, neck, hood: !!hood, f, y: [hem - .025, 1.66], x: [.33, .44, .53][arm], z: .24, zb: hood ? .25 : .21 });
 }
 
 // Het verfvel van bovenkleding, in delen: romp, twee mouwen, kraag en capuchon. Overal ongeveer even groot, zodat de draad van de stof klopt.
-const SLEEVE_TOP = -.07, ARM_DIR = (() => { const a = [ELBOW[0] - SHOULDER[0], ELBOW[1] - SHOULDER[1]], l = Math.hypot(...a); return [a[0] / l, a[1] / l, l, Math.hypot(WRIST[0] - ELBOW[0], WRIST[1] - ELBOW[1])]; })();
-const sleeveEnd = (c) => (c.arm > 1 ? ARM_DIR[2] + ARM_DIR[3] * .98 : ARM_DIR[2] * .74), sleeveHalf = (c) => .1 + c.off;
+const SLEEVE_TOP = -.07;
+const sleeveEnd = (c) => (c.arm > 1 ? ARM_DIR[2] + ARM_DIR[3] * .98 : ARM_DIR[2] * .72), sleeveHalf = (c) => .1 + c.off;
 const PART = [[0, 0, .62, .72], [.82, 0, .17, .72], [0, .75, .48, .24], [.5, .75, .48, .24], [.64, 0, .17, .72]];
 function sheetUv(p, x, y, c) {
   const [u0, v0, w, h] = PART[p]; let a, b;
@@ -186,11 +188,12 @@ function sheetUv(p, x, y, c) {
 
 /** Legt een net van driehoeken om een vorm. Zelfde manier als het lichaam in figure.js, met normalen, botten en randen erbij. */
 function meshOf(name) {
-  const c = cutAt(name), fine = c.fine || (c.y[1] - c.y[0] < .3 ? .0085 : .0105), zr = c.z || .19, zb = c.hood ? .23 : .19, o = [-c.x, c.y[0], -zb], n = [Math.ceil((2 * c.x) / fine) + 1, Math.ceil((c.y[1] - c.y[0]) / fine) + 1, Math.ceil((zb + zr) / fine) + 1];
-  const N = n[0] * n[1] * n[2], at = (i, j, k) => i + n[0] * (j + n[1] * k), f = new Float32Array(N), B = 4, P = (i, a) => o[a] + i * fine;
-  for (let k = 0; k < n[2]; k += B) for (let j = 0; j < n[1]; j += B) for (let i = 0; i < n[0]; i += B) {
+  if (name === "me" || name === "neck") return skinMesh(name === "neck"); if (name === "hair" || name === "longhair") return hairOf(B, name === "longhair", hairLine);
+  const c = cutAt(name), fine = c.fine || (c.y[1] - c.y[0] < .3 ? .0085 : .0105), zr = c.z || .21, zb = c.zb || .2, o = [-c.x, c.y[0], -zb], n = [Math.ceil((2 * c.x) / fine) + 1, Math.ceil((c.y[1] - c.y[0]) / fine) + 1, Math.ceil((zb + zr) / fine) + 1];
+  const N = n[0] * n[1] * n[2], at = (i, j, k) => i + n[0] * (j + n[1] * k), f = new Float32Array(N), Q = 4, P = (i, a) => o[a] + i * fine;
+  for (let k = 0; k < n[2]; k += Q) for (let j = 0; j < n[1]; j += Q) for (let i = 0; i < n[0]; i += Q) {
     const far = c.f(P(i + 1.5, 0), P(j + 1.5, 1), P(k + 1.5, 2)), skip = Math.abs(far) > fine * (c.upper ? 9 : 5.6);
-    for (let q = k; q < Math.min(k + B, n[2]); q++) for (let b = j; b < Math.min(j + B, n[1]); b++) for (let a = i; a < Math.min(i + B, n[0]); a++) f[at(a, b, q)] = skip ? far : c.f(P(a, 0), P(b, 1), P(q, 2));
+    for (let q = k; q < Math.min(k + Q, n[2]); q++) for (let b = j; b < Math.min(j + Q, n[1]); b++) for (let a = i; a < Math.min(i + Q, n[0]); a++) f[at(a, b, q)] = skip ? far : c.f(P(a, 0), P(b, 1), P(q, 2));
   }
   const id = new Int32Array(N).fill(-1), pos = [], tri = [], E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]], v = new Float32Array(8);
   for (let k = 0; k < n[2] - 1; k++) for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) {
@@ -207,55 +210,88 @@ function meshOf(name) {
     if (a !== f[at(i, j, k + 1)] < 0) quad(id[at(i - 1, j - 1, k)], id[at(i, j - 1, k)], id[at(i, j, k)], id[at(i - 1, j, k)]);
   }
   // Zomen, mouwen en halzen netjes recht: punten vlak bij een open rand gaan er precies op liggen.
-  if (c.upper || c.y[0] < .8) for (let i = 0; i < pos.length; i += 3) {
+  if (!c.head && !c.bones) for (let i = 0; i < pos.length; i += 3) {
     const [x, y, z] = [pos[i], pos[i + 1], pos[i + 2]], at = (a, b, q) => { rim = -1; c.f(a, b, q); return rim; }, r = at(x, y, z); if (Math.abs(r) > fine * .95) continue;
     const e = .002, g = [at(x + e, y, z) - at(x - e, y, z), at(x, y + e, z) - at(x, y - e, z), at(x, y, z + e) - at(x, y, z - e)].map((v) => v / (2 * e)), q = g[0] ** 2 + g[1] ** 2 + g[2] ** 2; if (q < .1 || q > 4) continue;
     for (let k = 0; k < 3; k++) pos[i + k] -= clamp((g[k] * r) / q, -fine, fine);
   }
+  // Het net gladstrijken, zonder dat het krimpt; randen blijven liggen. Zo zie je stof en geen rekenrooster.
+  const base = pos.length / 3, link = [new Uint32Array(tri.length * 2), new Uint32Array(tri.length * 2)]; { let q = 0; for (let i = 0; i < tri.length; i += 3) for (let k = 0; k < 3; k++) { link[0][q] = tri[i + k]; link[1][q++] = tri[i + ((k + 1) % 3)]; } link[0] = link[0].subarray(0, q); link[1] = link[1].subarray(0, q); }
+  const spread = (a, by, hold) => { const t = new Float32Array(base * 3), n = new Float32Array(base); for (let i = 0; i < link[0].length; i++) { const p = link[0][i], q = link[1][i]; for (let k = 0; k < 3; k++) { t[p * 3 + k] += a[q * 3 + k]; t[q * 3 + k] += a[p * 3 + k]; } n[p]++; n[q]++; } for (let i = 0; i < base; i++) if (n[i] && !hold?.[i]) for (let k = 0; k < 3; k++) a[i * 3 + k] += by * (t[i * 3 + k] / n[i] - a[i * 3 + k]); };
+  if (!c.head) { const hold = new Uint8Array(base); for (let i = 0; i < base; i++) { rim = -1; edge = false; c.f(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); hold[i] = edge ? 1 : 0; } for (let i = 0; i < 2; i++) { spread(pos, .5, hold); spread(pos, -.52, hold); } }
+  const weld = Array.from({ length: base }, (_, i) => i);
   // Op de naad tussen twee delen krijgt elk deel zijn eigen punten; anders loopt de verf van het ene deel uit in het andere.
   const own = []; if (c.upper) {
     for (let i = 0; i < pos.length; i += 3) { c.f(pos[i], pos[i + 1], pos[i + 2]); own.push(part === 1 && pos[i] < 0 ? 4 : part); }
-    const twin = new Map(); for (let i = 0; i < tri.length; i += 3) { const p = [own[tri[i]], own[tri[i + 1]], own[tri[i + 2]]], q = p[0] === p[1] || p[0] === p[2] ? p[0] : p[1]; for (let k = 0; k < 3; k++) { const v = tri[i + k]; if (own[v] === q) continue; const key = v * 8 + q; if (!twin.has(key)) { twin.set(key, pos.length / 3); pos.push(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]); own.push(q); } tri[i + k] = twin.get(key); } }
+    const twin = new Map(); for (let i = 0; i < tri.length; i += 3) { const p = [own[tri[i]], own[tri[i + 1]], own[tri[i + 2]]], q = p[0] === p[1] || p[0] === p[2] ? p[0] : p[1]; for (let k = 0; k < 3; k++) { const v = tri[i + k]; if (own[v] === q) continue; const key = v * 8 + q; if (!twin.has(key)) { twin.set(key, pos.length / 3); pos.push(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]); own.push(q); weld.push(v); } tri[i + k] = twin.get(key); } }
   }
-  const V = pos.length / 3, nor = new Float32Array(V * 3), si = new Uint16Array(V * 4), sw = new Float32Array(V * 4), uv = new Float32Array(V * 2), back = new Float32Array(V), col = new Float32Array(V * 3), e = .005, parts = [...BASE, ...MUSCLE].filter((p) => c.bones.includes(p.bone));
+  const V = pos.length / 3, nor = new Float32Array(V * 3), si = new Uint16Array(V * 4), sw = new Float32Array(V * 4), uv = new Float32Array(V * 2), back = new Float32Array(V), col = new Float32Array(V * 3), loose = new Float32Array(V), e = c.head || c.fine ? .005 : .011, ok = c.upper ? null : () => true;
   for (let i = 0; i < V; i++) {
     const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; c.f(x, y, z); const open = edge;
     let nx = c.f(x + e, y, z) - c.f(x - e, y, z), ny = c.f(x, y + e, z) - c.f(x, y - e, z), nz = c.f(x, y, z + e) - c.f(x, y, z - e); const l = Math.hypot(nx, ny, nz) || 1; nor.set([nx / l, ny / l, nz / l], i * 3);
-    const d = new Map(); for (const p of parts) { const b = p.bone > 3 && x < 0 ? p.bone + 1 : p.bone, q = shape(p, Math.abs(x), y, z); if (q < (d.get(b) ?? 9)) d.set(b, q); }
-    const low = Math.min(...d.values()), top = [...d].map(([b, q]) => [b, Math.exp((low - q) / (c.bones.includes(2) ? .011 : .02))]).sort((p, q) => q[1] - p[1]).slice(0, 4), sum = top.reduce((t, w) => t + w[1], 0);
-    top.forEach(([b, w], k) => { si[i * 4 + k] = b; sw[i * 4 + k] = w / sum; });
+    let w = [[3, 1]]; if (c.shoe) w = [[x < 0 ? 13 : 12, 1]];
+    if (c.shoe && y > .07) { const t = soft(.085, .15, y); w = [[x < 0 ? 13 : 12, 1 - t], [x < 0 ? 11 : 10, t]]; }
+    else if (!c.head && !c.shoe) {
+      const sleeve = c.upper && own[i] !== 0 && own[i] < 5 && (own[i] === 1 || own[i] === 4), torso = c.upper && !sleeve && y < 1.33; w = B.pull(x, y, z, (v) => (B.pos[v * 3] > -.004) === (x > 0) || Math.abs(x) < .02 ? (torso && Math.abs(x) < B.split(y) - .025 ? armOf(v) < .3 : c.upper ? true : armOf(v) < .5) : false, c.upper ? .026 : .018);
+      if (Math.abs(x) < .02 && !c.bones) { const m = new Map(); for (const [b, q] of w) { const o = b > 3 ? b ^ 1 : b, h = .5 - .5 * clamp(Math.abs(x) / .02); m.set(b, (m.get(b) || 0) + q * (1 - h)); m.set(o, (m.get(o) || 0) + q * h); } w = [...m]; }
+      // De zoom van een trui volgt je heupen en maar half je dijen; een broek volgt je benen helemaal.
+      if (c.upper) { let move = 0; w = w.map(([b, q]) => (b === 3 && own[i] !== 2 ? [2, q] : b > 7 && b < 12 ? ((move += q * .55), [b > 9 ? b - 2 : b, q * .45]) : b > 13 ? [b - 8, q] : [b, q])); if (move) w.push([0, move]); if (own[i] === 2 || own[i] === 3) w = [[2, own[i] === 2 && c.neck === "roll" ? 1 - .5 * soft(1.53, 1.6, y) : 1], [3, own[i] === 2 && c.neck === "roll" ? .5 * soft(1.53, 1.6, y) : 0]]; }
+    }
+    const d = new Map(); for (const [b, q] of w) d.set(b, (d.get(b) || 0) + q); const top = [...d].sort((p, q) => q[1] - p[1]).slice(0, 4), sum = top.reduce((t, q) => t + q[1], 0) || 1;
+    top.forEach(([b, q], k) => { si[i * 4 + k] = b; sw[i * 4 + k] = q / sum; }); loose[i] = c.upper ? soft(1.25, c.hem, y) * (1 - soft(0, .04, x * Math.sign(x) - B.split(y))) * Math.min(1, c.off / .02 + .25) : 0;
     if (c.upper) uv.set(sheetUv(own[i], x, y, c), i * 2); else if (c.uv) uv.set(c.uv(x, y, z), i * 2); else { uv[i * 2] = (x + c.x) / (2 * c.x); uv[i * 2 + 1] = (y - c.y[0]) / (c.y[1] - c.y[0]); } back[i] = soft(.12, -.12, nz / l);
     // Aan de binnenkant van een zoom, mouw of hals is het donker.
     const inside = open && Math.abs(ny / l) > .86 ? .7 : 1; col.set([inside, inside, inside], i * 3);
   }
-  return { pos: new Float32Array(pos), nor, si, sw, uv, back, col, tri: new Uint32Array(tri), count: V, cut: c };
+  // Twee delen die op een naad aan elkaar zitten, bewegen daar precies gelijk; anders trekt de naad open.
+  for (let i = base; i < V; i++) for (let k = 0; k < 4; k++) { si[i * 4 + k] = si[weld[i] * 4 + k]; sw[i * 4 + k] = sw[weld[i] * 4 + k]; }
+  if (!c.head) { const a = nor.slice(0, base * 3); for (let i = 0; i < 3; i++) spread(a, .7); for (let i = 0; i < V; i++) { const q = weld[i] * 3, l = Math.hypot(a[q], a[q + 1], a[q + 2]) || 1; for (let k = 0; k < 3; k++) nor[i * 3 + k] = a[q + k] / l; back[i] = soft(.12, -.12, nor[i * 3 + 2]); } }
+  return { pos: new Float32Array(pos), nor, si, sw, uv, back, col, loose, tri: new Uint32Array(tri), count: V };
+}
+let armW = null; const armOf = (v) => { if (!armW) { armW = new Float32Array(SKIN); for (let i = 0; i < SKIN; i++) armW[i] = armPart(i); } return armW[v]; };
+/** De huid zelf. headless: zonder hoofd, want daar komt je eigen foto op. */
+function skinMesh(headless) {
+  const { tri, si, sw } = topology(), col = new Float32Array(SKIN * 3), y0 = B.joint.head[1] - .03, pos = B.pos.subarray(0, SKIN * 3), nor = B.nor.subarray(0, SKIN * 3), H = B.skull, j = B.joint;
+  const ball = (x, y, z, p, r) => Math.exp(-((x - p[0]) ** 2 + (y - p[1]) ** 2 + (z - p[2]) ** 2) / (r * r));
+  for (let v = 0; v < SKIN; v++) { const x = Math.abs(pos[v * 3]), y = pos[v * 3 + 1], z = pos[v * 3 + 2]; // een beetje warmer waar bloed dicht onder de huid zit
+    const red = .5 * ball(x, y, z, [H.w * .083, j["eye.L"][1] - .02, H.z], .028) + .4 * ball(x, y, z, j["lowerarm01.L"], .045) + .35 * ball(x, y, z, [j["lowerleg01.L"][0], .5, j["lowerleg01.L"][2] + .05], .06) + .5 * ball(x, y, z, [j["finger3-1.L"][0], j["finger3-1.L"][1] - .05, j["finger3-1.L"][2]], .06); col.set([1, 1 - .16 * red, 1 - .2 * red], v * 3); }
+  const keep = headless ? tri.filter((_, i) => { const t = i - (i % 3); return [0, 1, 2].every((k) => pos[tri[t + k] * 3 + 1] < y0); }) : tri;
+  return { pos, nor, si: new Uint16Array(si.subarray(0, SKIN * 4)).map((b) => (b > 13 ? b - 8 : b)), sw: Float32Array.from(sw.subarray(0, SKIN * 4), (w) => w / 255), uv: new Float32Array(SKIN * 2), back: new Float32Array(SKIN), col, loose: new Float32Array(SKIN), tri: new Uint32Array(keep), count: SKIN };
 }
 const made = new Map();
-let figure = .3, build = 0;
-/** Hoe fit het figuur is, van 0 tot 1. Alles wat al gemaakt was, wordt opnieuw om het lijf gelegd. */
-export function setFitness(f, b = 0) { if (f !== figure) { made.clear(); hiddenBy.clear(); } figure = f; build = b; }
+let bodyKey = "";
+/** Welk lijf het figuur heeft: fit 0 tot 1, build van slank tot stevig, sex "man" of "vrouw". Alles wat al gemaakt was, wordt opnieuw om het lijf gelegd. */
+export function setFitness(f = .3, b = 0, sex = "man", face = null) {
+  const key = [f.toFixed(2), b, sex, JSON.stringify(face)].join(); if (key === bodyKey) return B; bodyKey = key; made.clear(); hiddenBy.clear(); CUTS = {}; B = bodyOf(sex, f, b, face); ({ SHOULDER, ELBOW, WRIST, HIP, KNEE, ANKLE } = B.S);
+  const a = [ELBOW[0] - SHOULDER[0], ELBOW[1] - SHOULDER[1]], l = Math.hypot(...a); ARM_DIR = [a[0] / l, a[1] / l, l, Math.hypot(WRIST[0] - ELBOW[0], WRIST[1] - ELBOW[1])];
+  const H = B.head, eye = B.eye[1]; B.skull = { w: H.w / .083, top: H.top, h: (H.top - eye) / .102, d: (H.front - H.back) / 2 / .098, z: (H.front + H.back) / 2, s: 0 }; B.skull.s = (B.skull.w + B.skull.h + B.skull.d) / 3;
+  const N = B.neckAt, at = 1.575, w = along(N, at, 0), front = along(N, at, 1), back = along(N, at, 2); B.collar = { w: clamp(w / .061, .8, 1.25), d: clamp((front - back) / 2 / .061, .8, 1.3), z: (front + back) / 2 + .012, y: .022 };
+  over = lower({ off: .008, top: 1.01, hem: .55, fold: 0 }); return B;
+}
 const templateOf = (name) => { if (!made.has(name)) made.set(name, meshOf(name)); return made.get(name); };
 
 const hiddenBy = new Map();
 /** Welke punten van een net schuil gaan onder een kledingstuk; die hoeven niet getekend te worden en steken er dan ook nooit doorheen. */
 function under(key, pos, count, over) {
   const k = key + ">" + over; if (hiddenBy.has(k)) return hiddenBy.get(k);
+  const booted = (key === "boots" || key === "shoes") && /^trousers/.test(over); // laarzen gaan onder de pijp
   const tucked = ["top", "shirt"].includes(baseOf(key)) && baseOf(over) === "knit"; // een shirt onder een trui zit in de broek
-  const c = cutAt(over), f = c.f, h = new Uint8Array(count);
+  const c = cutAt(over), f = c.f, skin = key === "me" || key === "neck", h = new Uint8Array(count);
   const waist = c.upper && !over.split("|").includes("open") && ["trousers", "shorts", "boxer"].includes(baseOf(key)); // onder een dicht shirt zie je nooit je broeksband
-  for (let i = 0; i < count; i++) { const y = pos[i * 3 + 1]; if (tucked && y < c.y[0] + .09 || waist && y > c.hem + .035) { h[i] = 1; continue; } h[i] = y > c.y[0] && y < c.y[1] && f(pos[i * 3], y, pos[i * 3 + 2]) < -.003 ? 1 : 0; }
+  for (let i = 0; i < count; i++) { const y = pos[i * 3 + 1]; if (booted && y > .078 || over === "boots" && /^trousers/.test(key) && y < .232 || tucked && y < c.y[0] + .09 || waist && y > c.hem + .035) { h[i] = 1; continue; } h[i] = y > c.y[0] && y < c.y[1] && f(pos[i * 3], y, pos[i * 3 + 2]) < (skin ? -.0015 : -.003) ? 1 : 0; }
   hiddenBy.set(k, h); return h;
 }
 /** De driehoeken die overblijven als deze stukken eroverheen zitten. */
 export function visible(name, overs) {
-  const m = templateOf(name); if (!overs.length) return m.tri;
+  if (!B) setFitness(); const m = templateOf(name); if (!overs.length) return m.tri;
   const hs = overs.map((o) => under(name, m.pos, m.count, o)), t = m.tri, out = [];
   for (let i = 0; i < t.length; i += 3) if (!hs.some((h) => h[t[i]] && h[t[i + 1]] && h[t[i + 2]])) out.push(t[i], t[i + 1], t[i + 2]);
   return new Uint32Array(out);
 }
 export function geometryOf(name) {
+  if (!B) setFitness();
   const m = templateOf(name), g = new T.BufferGeometry(), A = (n, a, s) => g.setAttribute(n, new T.BufferAttribute(a, s));
-  A("position", grow(m.pos, figure, build), 3); A("normal", m.nor, 3);
+  A("position", m.pos.slice(), 3); A("normal", m.nor.slice(), 3); A("aLoose", m.loose, 1);
   A("skinIndex", m.si, 4); A("skinWeight", m.sw, 4); A("uv", m.uv, 2); A("aBack", m.back, 1); A("color", m.col, 3);
   g.setIndex(new T.BufferAttribute(m.tri, 1)); return g;
 }
@@ -283,13 +319,15 @@ function fill(c) {
 }
 const texture = (c) => { const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; return t; };
 
+/** Halve breedte van een broek per hoogte, gemeten aan de vorm zelf. */
+function widthOf(c) { const t = []; for (let j = 0; j <= 105; j++) { const y = clamp(j / 100, c.y[0] + .03, c.y[1] - .03); let x = .29; while (x > .05 && Math.min(...[-.06, -.03, 0, .03, .06].map((z) => c.f(x, y, z))) > 0) x -= .004; t.push([x, 0, 0, 0]); } return (y) => along(t, y, 0); }
 /** Zet de foto van een broek op de plek waar de schil hem verwacht: tailleband op de taille, zoom op zoom. */
 function lay(img, m, name, flip = false) {
-  const c = cutAt(name), S = 768, out = canvasOf(S, S), x = out.getContext("2d"), iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, X = (v) => ((v + c.x) / (2 * c.x)) * S, Y = (v) => (1 - (v - c.y[0]) / (c.y[1] - c.y[0])) * S;
+  const c = cutAt(name); c.wide ||= widthOf(c); const S = 768, out = canvasOf(S, S), x = out.getContext("2d"), iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, X = (v) => ((v + c.x) / (2 * c.x)) * S, Y = (v) => (1 - (v - c.y[0]) / (c.y[1] - c.y[0])) * S;
   if (flip) { x.translate(S, 0); x.scale(-1, 1); }
   // Een broek rij voor rij: de buitenkant van de foto valt op de buitenkant van het been.
   const top = 1.03, low = baseOf(name) === "shorts" ? .525 : .045, H = m.H, a = Math.floor(m.t * H), b = Math.ceil(m.b * H);
-  for (let j = a; j < b; j++) { const v = (j + .5 - m.t * H) / ((m.b - m.t) * H), y = mix(top, low, v), [l, r] = m.rows[j] || [m.l, m.r]; if (l < 0) continue; const half = curve(y, [[0, .172], [.5, .182], [.8, .2], [.92, .182], [1.03, .172]]) + (baseOf(name) === "shorts" ? .02 : .008), h = ((top - low) / ((m.b - m.t) * H)) / (c.y[1] - c.y[0]) * S; x.drawImage(img, l * iw, (j / H) * ih, Math.max(1, (r - l) * iw), ih / H, X(-half), Y(y) - h / 2, X(half) - X(-half), h + 1); }
+  for (let j = a; j < b; j++) { const v = (j + .5 - m.t * H) / ((m.b - m.t) * H), y = mix(top, low, v), [l, r] = m.rows[j] || [m.l, m.r]; if (l < 0) continue; const half = c.wide(y) + .004, h = ((top - low) / ((m.b - m.t) * H)) / (c.y[1] - c.y[0]) * S; x.drawImage(img, l * iw, (j / H) * ih, Math.max(1, (r - l) * iw), ih / H, X(-half), Y(y) - h / 2, X(half) - X(-half), h + 1); }
   x.setTransform(1, 0, 0, 1, 0, 0); return fill(out);
 }
 /**
@@ -307,7 +345,7 @@ function paint(img, name, flip = false) {
   const piece = (w, h, at) => { const t = canvasOf(w, h), x = t.getContext("2d", { willReadFrequently: true }), p = x.createImageData(w, h); for (let j = 0; j < h; j++) { const row = at((j + .5) / h); if (!row) continue; for (let i = 0; i < w; i++) { const [px, py] = row((i + .5) / w), X = px | 0, Y = py | 0; if (!on(X, Y)) continue; const q = (Y * W + X) * 4, o = (j * w + i) * 4; p.data[o] = d[q]; p.data[o + 1] = d[q + 1]; p.data[o + 2] = d[q + 2]; p.data[o + 3] = 255; } } x.putImageData(p, 0, 0); return t; };
   const sheet = canvasOf(S, S), X = sheet.getContext("2d"), box = (i) => { const [u, v, w, h] = PART[i]; return [u * S, (1 - v - h) * S, w * S, h * S]; }, put = (i, t) => X.drawImage(t, ...box(i)), size = (i) => box(i).slice(2).map(Math.round);
   // Romp: rij voor rij, zodat de zijkant van de foto op de zijkant van het lijf valt.
-  const y1 = 1.503, half = (y) => curve(y, [[.7, .178], [.95, .172], [1.1, .16], [1.3, .176], [1.42, .176], [1.5, .17]]) + c.off + .004, rows = []; let was = null;
+  const y1 = 1.503, half = (y) => Math.min(along(c.tube, Math.min(y, 1.36), 0), B.split(y)) + c.off + .004, rows = []; let was = null;
   for (let j = 0; j <= 100; j++) { const y = mix(neck, low - 1, j / 100), r = wide(y); let a = mid - torso / 2, b = mid + torso / 2; if (r && r[1] - r[0] < torso * 1.16 && r[1] - r[0] > torso * .7 && j > 30) [a, b] = r; if (was) { a = mix(was[0], a, .35); b = mix(was[1], b, .35); } rows.push((was = [a, b])); }
   // Waar de schouder begint, per kolom. Daarboven is op de foto niets: dan spiegelen we de stof van eronder, en niet de kraag ernaast.
   const edgeAt = Array.from({ length: W }, (_, x) => { for (let y = top | 0; y < neck + high * .4; y++) if (on(x, y) && on(x, y + 3)) return y + 2; return null; });
@@ -331,7 +369,7 @@ function paint(img, name, flip = false) {
     // Bij de schouder zit de mouw aan de romp vast: daar geldt de breedte van iets verderop.
     const from = Math.round(N * (c.arm > 1 ? .3 : .55)), base = line[from]; for (let j = 0; j < from; j++) line[j] = [Math.max(line[j][0], base[0] * 1.12), Math.min(line[j][1], base[1] * 1.12)];
     for (let j = 1; j <= N; j++) line[j] = line[j].map((v, k) => mix(line[j - 1][k], v, .4));
-    const end = sleeveEnd(c), wideAt = (T) => (c.arm > 1 ? curve(T, [[0, .07], [ARM_DIR[2], .058], [end, .043]]) : .068) + c.off;
+    const end = sleeveEnd(c), wideAt = (T) => (c.arm > 1 ? curve(T, [[0, .078], [ARM_DIR[2], .062], [end, .045]]) : .076) + c.off;
     // Per rij het stuk dat echt mouw is: op de foto en niet in de romp, anders staat je opdruk ook op je mouw.
     const spot = (q) => [sh[0] + t[0] * far * q * .985, sh[1] + t[1] * far * q * .985], span = line.map(([a, b], j) => {
       const p = spot(j / N), ok = (e) => { const X = p[0] + o[0] * e; return side * (X - mid) >= torso * .52 && on(X, p[1] + o[1] * e); }, m = (a + b) / 2; let lo = m, hi; for (let k = 1; !ok(lo) && k < reach; k++) lo = m + (k % 2 ? k : -k) / 2; hi = lo;
@@ -445,34 +483,4 @@ export function foldedMesh(g, img) {
   // De vouw: een zachte schaduw langs de zijkanten en onderaan.
   const sh1 = y.createLinearGradient(0, 0, 256, 0); sh1.addColorStop(0, "rgba(0,0,0,.28)"); sh1.addColorStop(.09, "rgba(0,0,0,0)"); sh1.addColorStop(.91, "rgba(0,0,0,0)"); sh1.addColorStop(1, "rgba(0,0,0,.28)"); y.fillStyle = sh1; y.fillRect(0, 0, 256, 288);
   const o = puff(s, s, .232, .261, g.kind === "knit" || g.kind === "jacket" ? .05 : .04); o.userData.size = [.232, .261]; return o;
-}
-
-// ---------- jouw hoofd ----------
-/**
- * Een hoofd van je eigen foto: van voren ben jij het precies, naar achteren loopt het over in je haarkleur.
- * img: alleen haar en gezicht, van kruin tot kin, zonder achtergrond. Geeft { geometry, material, skin }.
- */
-export function headOf(img) {
-  const S = 512, iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, m = measure(img), c = canvasOf(S, S), x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, m.l * iw, m.t * ih, (m.r - m.l) * iw, (m.b - m.t) * ih, 0, 0, S, S);
-  const d = x.getImageData(0, 0, S, S).data, on = (i, j) => d[(j * S + i) * 4 + 3] > 130, mean = (x0, x1, y0, y1) => { const a = [[], [], []]; for (let j = y0 * S | 0; j < y1 * S; j += 3) for (let i = x0 * S | 0; i < x1 * S; i += 3) if (on(i, j)) for (let k = 0; k < 3; k++) a[k].push(d[(j * S + i) * 4 + k]); return a.map((v) => (v.length ? v.sort((p, q) => p - q)[v.length >> 1] : 128)); };
-  const skin = mean(.3, .7, .55, .8), hair = mean(.3, .7, .01, .12), H = .232, W = clamp(H * ((m.r - m.l) * iw) / ((m.b - m.t) * ih), .14, .24), Y0 = 1.592, NY = 56, NX = 72, rows = [];
-  for (let j = 0; j <= NY; j++) { const v = Math.min(S - 1, Math.round((j / NY) * (S - 1))); let a = -1, z = -1; for (let i = 0; i < S; i++) if (on(i, v)) { if (a < 0) a = i; z = i; } rows.push(a < 0 ? null : [a / S, (z + 1) / S]); }
-  for (let j = 0; j <= NY; j++) rows[j] ||= rows[j - 1] || rows.find(Boolean) || [0, 1];
-  const calm = rows.map((_, j) => [0, 1].map((k) => { let s = 0, n = 0; for (let q = -2; q <= 2; q++) if (rows[j + q]) { s += rows[j + q][k]; n++; } return s / n; }));
-  fill(c); const b = canvasOf(64, 64), y = b.getContext("2d"), g = y.createLinearGradient(0, 0, 0, 64), css = (q) => `rgb(${q.map(Math.round)})`; g.addColorStop(0, css(hair)); g.addColorStop(.62, css(hair)); g.addColorStop(.74, css(skin)); g.addColorStop(1, css(skin)); y.fillStyle = g; y.fillRect(0, 0, 64, 64);
-  const pos = [], uv = [], back = [], tri = [];
-  for (let j = 0; j <= NY; j++) {
-    const v = j / NY, [l, r] = calm[j], cx = ((l + r) / 2 - .5) * W, hw = ((r - l) / 2) * W, Y = Y0 + H * (1 - v), cap = Math.sqrt(clamp(1 - ((.42 - Math.min(v, .42)) / .425) ** 2)), low = Math.sqrt(clamp(1 - (Math.max(0, v - .74) / .262) ** 2));
-    const front = .098 * cap * mix(1, .93, soft(.6, 1, v)) * (v > .9 ? mix(1, .55, soft(.93, 1, v)) : 1), rear = .102 * cap * mix(1, .52, soft(.5, .95, v)) * (.35 + .65 * low);
-    for (let i = 0; i <= NX; i++) {
-      const a = (i / NX) * 2 * Math.PI - Math.PI, s = Math.sin(a), q = Math.cos(a), sx = Math.sign(s) * Math.abs(s) ** .82; let X = cx + hw * sx, Z = q > 0 ? front * q ** .8 : -rear * (-q) ** .8;
-      if (q > 0) { const p = X - cx; Z += .021 * Math.exp(-((p / .012) ** 2) - ((v - .655) / .07) ** 2) + .009 * Math.exp(-((p / .009) ** 2) - ((v - .57) / .09) ** 2) - .007 * (Math.exp(-(((p - .031) / .017) ** 2) - ((v - .515) / .035) ** 2) + Math.exp(-(((p + .031) / .017) ** 2) - ((v - .515) / .035) ** 2)) + .005 * Math.exp(-((p / .022) ** 2) - ((v - .79) / .03) ** 2) + .006 * Math.exp(-((p / .02) ** 2) - ((v - .93) / .05) ** 2); }
-      pos.push(X, Y, Z - .004); uv.push(X / W + .5, 1 - v); back.push(soft(.46, .1, q));
-    }
-  }
-  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, q = a + NX + 1; tri.push(a, q, a + 1, q, q + 1, a + 1); }
-  const geo = new T.BufferGeometry(), F = (n, a, s) => geo.setAttribute(n, new T.BufferAttribute(new Float32Array(a), s)); F("position", pos, 3); F("uv", uv, 2); F("aBack", back, 1); F("color", pos.map(() => 1), 3); geo.setIndex(tri); geo.computeVertexNormals();
-  // De naad aan de achterkant dicht: de eerste en laatste kolom delen hun richting.
-  const n = geo.attributes.normal; for (let j = 0; j <= NY; j++) { const p = j * (NX + 1), q = p + NX, v = [n.getX(p) + n.getX(q), n.getY(p) + n.getY(q), n.getZ(p) + n.getZ(q)], L = Math.hypot(...v) || 1; n.setXYZ(p, ...v.map((k) => k / L)); n.setXYZ(q, ...v.map((k) => k / L)); }
-  const mat = twoSided(c, b); mat.roughness = .68; mat.sheen = .1; return { geometry: geo, material: mat, skin, width: W };
 }

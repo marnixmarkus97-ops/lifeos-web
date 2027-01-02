@@ -2,7 +2,9 @@
 import * as T from "./three.js";
 import { solve, MOVES } from "./figure.js";
 import { buildRoom, parcel, basket, hanger, LAYOUT } from "./room.js";
-import { cloth, boxerCloth, geometryOf, visible, wornMesh, looseMesh, foldedMesh, loadImage, slotOf, measure, setFitness, headOf } from "./clothes3d.js";
+import { cloth, boxerCloth, geometryOf, visible, wornMesh, looseMesh, foldedMesh, loadImage, slotOf, measure, setFitness } from "./clothes3d.js";
+import { readFace, shapeOf as faceShape, projectFace } from "./face.js";
+import { skinMaterial, paintFace, eyesOf, lashesOf, hairMaterial, lashMaterial, BOX } from "./head.js";
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, ease = (t) => { t = clamp(t); return t * t * (3 - 2 * t); }, back = (t) => { t = clamp(t) - 1; return 1 + 2.2 * t * t * t + 1.2 * t * t; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -23,8 +25,8 @@ export function arrange(list, planks, rail) {
 }
 
 const POSE = {
-  idle: (t) => { const b = Math.sin(t * 1.5), s = Math.sin(t * .55) * .012; return { pelvis: [s, .952 + b * .0015, 0], torso: rot(.02, Math.sin(t * .4) * .03, -s * 1.5), chest: rot(-.02 - b * .008, 0, s), head: rot(0, 0, 0), hands: [[.285 + s, .84 + b * .003, .05], [-.285 + s, .84 + b * .003, .05]], elbow: [.35, 0, -1], feet: [{ at: [.105, .085, .01], yaw: .22, pitch: 0 }, { at: [-.105, .085, -.01], yaw: .22, pitch: 0 }] }; },
-  hips: (t) => { const p = POSE.idle(t); p.pelvis = [.018, .95, 0]; p.hands = [[.205, 1.0, .055], [-.29, .84, .05]]; p.elbow = [1, -.1, -.35]; return p; },
+  idle: (t) => { const b = Math.sin(t * 1.5), s = Math.sin(t * .55) * .012; return { pelvis: [s, .965 + b * .0015, 0], torso: rot(.02, Math.sin(t * .4) * .03, -s * 1.5), chest: rot(-.02 - b * .008, 0, s), head: rot(0, 0, 0), hands: [[.285 + s, .84 + b * .003, .05], [-.285 + s, .84 + b * .003, .05]], elbow: [.35, 0, -1], feet: [{ at: [.105, .085, .01], yaw: .22, pitch: 0 }, { at: [-.105, .085, -.01], yaw: .22, pitch: 0 }] }; },
+  hips: (t) => { const p = POSE.idle(t); p.pelvis = [.018, .963, 0]; p.hands = [[.205, 1.0, .055], [-.29, .84, .05]]; p.elbow = [1, -.1, -.35]; return p; },
   wow: (t) => { const p = POSE.idle(t), w = Math.sin(t * 6) * .02; p.hands = [[.36, 1.5 + w, .2], [-.36, 1.5 - w, .2]]; p.elbow = [1, -.7, -.2]; return p; },
   spread: (t) => { const p = POSE.idle(t); p.hands = [[.5, 1.12, .06], [-.5, 1.12, .06]]; p.elbow = [.3, -.8, -.6]; return p; },
 };
@@ -51,32 +53,35 @@ export function wardrobe(el, data, host = {}) {
   const catcher = new T.Mesh(new T.PlaneGeometry(8, 8), new T.ShadowMaterial({ opacity: .32 })); catcher.rotation.x = -Math.PI / 2; catcher.receiveShadow = true; catcher.visible = false; scene.add(catcher);
 
   // ---------- jij ----------
-  setFitness(data.fit ?? .3, data.me?.build || 0);
+  const sex = () => (data.me?.body === "vrouw" ? "vrouw" : "man"); let lijf = setFitness(data.fit ?? .3, data.me?.build || 0, sex());
   const me = new T.Group(); me.position.set(0, 0, 1.72); scene.add(me);
   const bones = Array.from({ length: 14 }, () => { const b = new T.Bone(); b.matrixAutoUpdate = b.matrixWorldAutoUpdate = false; return b; }), skel = new T.Skeleton(bones, bones.map(() => new T.Matrix4())), I = new T.Matrix4();
   const hang = (mesh) => { mesh.bindMode = "detached"; mesh.bind(skel, I); mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; me.add(mesh); return mesh; };
-  const skin = new T.MeshPhysicalMaterial({ color: data.me?.skin || SKINS[1], roughness: .62, sheen: .25, sheenRoughness: .5, sheenColor: new T.Color("#ffc9a8") }), body = hang(new T.SkinnedMesh(geometryOf("me"), skin)), fists = hang(new T.SkinnedMesh(geometryOf("hands"), skin)), hairMat = cloth({ color: data.me?.hair || HAIRS[1], roughness: .7, sheen: .5 }); let hair = null, head = null, bodyCut = "me";
-  const boxer = hang(new T.SkinnedMesh(geometryOf("boxer"), boxerCloth())); boxer.userData.cut = "boxer";
-  const face = new T.Group(); { const e = new T.MeshStandardMaterial({ color: "#1c1917", roughness: .25 }); for (const s of [-1, 1]) { const m = new T.Mesh(new T.SphereGeometry(.0085, 14, 10), e); m.position.set(s * .029, 1.692, .0865); m.scale.set(1, 1.25, .5); face.add(m); const b = new T.Mesh(new T.BoxGeometry(.026, .0045, .006), hairMat); b.position.set(s * .031, 1.715, .088); b.rotation.z = s * .06; b.rotation.y = s * .3; face.add(b); } } { const m = new T.Mesh(new T.TorusGeometry(.02, .0024, 8, 20, 1.7), new T.MeshStandardMaterial({ color: "#9a4f45", roughness: .5 })); m.position.set(0, 1.655, .0905); m.rotation.set(.25, 0, -Math.PI / 2 - .85); face.add(m); } face.matrixAutoUpdate = false; me.add(face);
+  const skin = skinMaterial(data.me?.skin || SKINS[1]), body = hang(new T.SkinnedMesh(geometryOf("me"), skin)), hairMat = hairMaterial(data.me?.hair || HAIRS[1]), lashMat = lashMaterial(); let hair = null, head = null, eyes3 = null, lashes = null;
+  let hearts; const boxer = hang(new T.SkinnedMesh(geometryOf("boxer"), (hearts = boxerCloth()))), top0 = cloth({ color: "#2b2b30" }); boxer.userData.cut = "boxer"; let bra = null;
+  const face = new T.Group(); face.matrixAutoUpdate = false; me.add(face);
+  /** Ogen, wimpers en getekend gezicht horen bij dit lijf en deze haarkleur. */
+  function makeFace() { if (eyes3) { face.remove(eyes3); drop(eyes3); } if (lashes) { me.remove(lashes); lashes.geometry.dispose(); } const own = head && projectFace(head.img, head.read, lijf, BOX); eyes3 = eyesOf(lijf, undefined, own && skin); face.add(eyes3); lashes = hang(new T.SkinnedMesh(lashesOf(lijf), lashMat)); lashes.castShadow = false; lashes.visible = !head; paintFace(skin, lijf, data.me?.hair || HAIRS[1], own); if (bra) { me.remove(bra); bra.geometry.dispose(); bra = null; } if (lijf.sex === "vrouw") { bra = hang(new T.SkinnedMesh(geometryOf("bra"), top0)); bra.userData.cut = "bra"; boxer.material = top0; } else boxer.material = hearts; me.scale.setScalar(lijf.sex === "vrouw" ? .935 : 1); }
   const worn = new Map(); // plek -> { g, mesh }
   let myYaw = 0, spinFrom = null, mood = "idle", moodUntil = 0, walkTo = null, walkK = 0, clock = 0, nowPose = plain(POSE.idle(0));
 
-  function dressHair() { if (hair) { me.remove(hair); hair.geometry.dispose(); hair = null; } const cut = data.me?.cut || "hair"; if (cut === "bald" || head) return; hair = hang(new T.SkinnedMesh(geometryOf(cut), hairMat)); const hat = worn.get("head")?.mesh.userData.cut; if (hat) hair.geometry.setIndex(new T.BufferAttribute(visible(cut, [hat]), 1)); }
+  function dressHair() { if (hair) { me.remove(hair); hair.geometry.dispose(); hair = null; } const cut = data.me?.cut || "hair"; if (cut === "bald") return; hair = hang(new T.SkinnedMesh(geometryOf(cut), hairMat)); const hat = worn.get("head")?.mesh.userData.cut; if (hat) hair.geometry.setIndex(new T.BufferAttribute(visible(cut, [hat]), 1)); }
   /** Een pet past zich aan het hoofd van je foto aan. */
-  function fitHat() { const w = worn.get("head"); if (!w) return; const g = geometryOf(w.mesh.userData.cut), k = head ? clamp((head.userData.width / 2 + .008) / .1, .85, 1.25) : 1, p = g.attributes.position; if (head) for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * k, p.getY(i) + .01, p.getZ(i) * (1 + (k - 1) * .5)); w.mesh.geometry.dispose(); w.mesh.geometry = g; }
+  function fitHat() { const w = worn.get("head"); if (!w) return; const g = geometryOf(w.mesh.userData.cut); w.mesh.geometry.dispose(); w.mesh.geometry = g; }
   /** Jouw hoofd van je foto, met je eigen huidskleur op de rest. */
   async function putHead(url) {
-    if (head) { me.remove(head); drop(head); head = null; } let h = null; if (url) try { h = headOf(await loadImage(url)); } catch (e) { console.error(e); say("Je foto openen lukte niet"); }
-    if (h) { head = new T.Mesh(h.geometry, h.material); head.userData.width = h.width; head.castShadow = head.receiveShadow = true; head.matrixAutoUpdate = false; me.add(head); skin.color.setRGB(...h.skin.map((v) => v / 255), T.SRGBColorSpace); } else skin.color.set(data.me?.skin || SKINS[1]);
-    face.visible = !head; bodyCut = head ? "neck" : "me"; reshape(); dressHair();
+    let h = null; if (url) try { const img = await loadImage(url); h = { img, read: readFace(img) }; h.shape = faceShape(h.read, setFitness(data.fit ?? .3, data.me?.build || 0, sex())); } catch (e) { console.error(e); h = null; say("Je foto openen lukte niet"); }
+    head = h; const css = (q) => skin.color.clone().setRGB(...q.map((v) => v / 255), T.SRGBColorSpace); if (head) { skin.color.copy(css(head.read.skin)); hairMat.color.copy(css(head.read.hair)).multiplyScalar(1.25); } else { skin.color.set(data.me?.skin || SKINS[1]); hairMat.color.set(data.me?.hair || HAIRS[1]); }
+    reshape(true);
   }
   /** Lijf en kleding opnieuw om je bouw leggen. */
-  function reshape() { setFitness(data.fit ?? .3, data.me?.build || 0); const swap = (m, n) => { m.geometry.dispose(); const old = m.geometry.attributes.color, g = geometryOf(n); if (n === "shoes" || n === "boots") g.setAttribute("color", old.clone()); m.geometry = g; }; swap(body, bodyCut); swap(boxer, "boxer"); swap(fists, "hands"); for (const w of worn.values()) swap(w.mesh, w.mesh.userData.cut); fitHat(); layers(); }
+  function reshape(anew = false) { const was = anew ? null : lijf; lijf = setFitness(data.fit ?? .3, data.me?.build || 0, sex(), head?.shape); if (was !== lijf) makeFace(); const swap = (m, n) => { m.geometry.dispose(); const old = m.geometry.attributes.color, g = geometryOf(n); if (n === "shoes" || n === "boots") g.setAttribute("color", old.clone()); m.geometry = g; }; swap(body, "me"); swap(boxer, "boxer"); for (const w of worn.values()) swap(w.mesh, w.mesh.userData.cut); fitHat(); if (was !== lijf) dressHair(); layers(); }
   /** Wat onder andere kleding zit niet tekenen. */
+  const rain = () => /regenl|rijl/i.test(worn.get("shoes")?.g.name || ""); // die draag je over je broek
   function layers() {
     const c = (s) => worn.get(s)?.mesh?.userData.cut, jacket = c("jacket"), knit = c("knit"), top = c("top"), low = c("bottom"), shoes = c("shoes"), all = [jacket, knit, top, low, shoes].filter(Boolean); boxer.visible = !low;
     const show = (mesh, name, over) => { if (mesh) mesh.geometry.setIndex(new T.BufferAttribute(visible(name, over.filter(Boolean)), 1)); };
-    show(body, bodyCut, low ? all : [...all, "boxer"]); show(worn.get("top")?.mesh, top, [knit, jacket]); show(worn.get("knit")?.mesh, knit, [jacket]); show(worn.get("bottom")?.mesh, low, [top, knit, jacket, shoes === "boots" ? shoes : null]); show(boxer, "boxer", [top, knit, jacket]);
+    show(body, "me", [...all, ...(low ? [] : ["boxer"]), ...(bra ? ["bra"] : [])]); show(worn.get("top")?.mesh, top, [knit, jacket]); show(worn.get("knit")?.mesh, knit, [jacket]); show(worn.get("bottom")?.mesh, low, [top, knit, jacket, shoes === "boots" && rain() ? shoes : null]); show(boxer, "boxer", [top, knit, jacket]); if (bra) bra.visible = !top && !knit; if (shoes && !rain()) show(worn.get("shoes").mesh, shoes, [low]);
   }
 
   // ---------- plaatjes en stukken ----------
@@ -201,8 +206,8 @@ export function wardrobe(el, data, host = {}) {
   }
   function meSheet() {
     const m = { skin: SKINS[1], hair: HAIRS[1], cut: "hair", ...data.me }, dots = (k, l) => `<div class="wr-dots">${l.map((c) => `<button data-k="${k}" data-v="${c}" style="--c:${c}" aria-label="${k === "skin" ? "Huid" : "Haar"} ${l.indexOf(c) + 1}" aria-pressed="${m[k] === c}"></button>`).join("")}</div>`;
-    sheet.hidden = false; sheet.innerHTML = `<div class="wr-in"><b>Zo zie ik eruit</b>${host.onFace ? `<button class="wr-go" data-face>${data.head ? "Andere foto van mijn gezicht" : "Mijn gezicht erop"}</button><small>Je foto blijft op je telefoon.</small>` : ""}${head ? "" : `<span>Huid</span>${dots("skin", SKINS)}<span>Haar</span>${dots("hair", HAIRS)}`}<span>Bouw</span><div class="wr-seg">${[[-.8, "Slank"], [0, "Gewoon"], [.8, "Breed"], [1.6, "Stevig"]].map(([v, t]) => `<button data-k="build" data-v="${v}" aria-pressed="${(m.build || 0) === v}">${t}</button>`).join("")}</div><div class="wr-seg" ${head ? "hidden" : ""}>${[["hair", "Kort"], ["longhair", "Lang"], ["bald", "Kaal"]].map(([v, t]) => `<button data-k="cut" data-v="${v}" aria-pressed="${m.cut === v}">${t}</button>`).join("")}</div>${data.fitText ? `<p>${esc(data.fitText)}</p>` : ""}<button class="wr-go" data-ok>Klaar</button></div>`;
-    sheet.querySelectorAll("[data-k]").forEach((b) => { b.onclick = () => { const k = b.dataset.k; data.me = { ...m, [k]: k === "build" ? +b.dataset.v : b.dataset.v }; if (k === "build") reshape(); if (!head) skin.color.set(data.me.skin); hairMat.color.set(data.me.hair); dressHair(); host.onMe(data.me); meSheet(); }; }); sheet.querySelector("[data-face]")?.addEventListener("click", () => { sheet.hidden = true; host.onFace(); }); sheet.querySelector("[data-ok]").onclick = () => { sheet.hidden = true; };
+    sheet.hidden = false; sheet.innerHTML = `<div class="wr-in"><b>Zo zie ik eruit</b>${host.onFace ? `<button class="wr-go" data-face>${data.head ? "Andere foto van mijn gezicht" : "Mijn gezicht erop"}</button><small>Je foto blijft op je telefoon.</small>` : ""}${head ? "" : `<span>Huid</span>${dots("skin", SKINS)}<span>Haar</span>${dots("hair", HAIRS)}`}<div class="wr-seg">${[["man", "Man"], ["vrouw", "Vrouw"]].map(([v, t]) => `<button data-k="body" data-v="${v}" aria-pressed="${(m.body || "man") === v}">${t}</button>`).join("")}</div><span>Bouw</span><div class="wr-seg">${[[-.8, "Slank"], [0, "Gewoon"], [.8, "Breed"], [1.6, "Stevig"]].map(([v, t]) => `<button data-k="build" data-v="${v}" aria-pressed="${(m.build || 0) === v}">${t}</button>`).join("")}</div><div class="wr-seg">${[["hair", "Kort"], ["longhair", "Lang"], ["bald", "Kaal"]].map(([v, t]) => `<button data-k="cut" data-v="${v}" aria-pressed="${m.cut === v}">${t}</button>`).join("")}</div>${data.fitText ? `<p>${esc(data.fitText)}</p>` : ""}<button class="wr-go" data-ok>Klaar</button></div>`;
+    sheet.querySelectorAll("[data-k]").forEach((b) => { b.onclick = () => { const k = b.dataset.k; data.me = { ...m, [k]: k === "build" ? +b.dataset.v : b.dataset.v }; if (k === "body" && k !== m.body) data.me.cut = b.dataset.v === "vrouw" ? "longhair" : "hair"; if (k === "build" || k === "body") reshape(); if (!head) { skin.color.set(data.me.skin); hairMat.color.set(data.me.hair); if (k === "hair") paintFace(skin, lijf, data.me.hair); } dressHair(); host.onMe(data.me); meSheet(); }; }); sheet.querySelector("[data-face]")?.addEventListener("click", () => { sheet.hidden = true; host.onFace(); }); sheet.querySelector("[data-ok]").onclick = () => { sheet.hidden = true; };
   }
   sheet.onclick = (e) => { if (e.target === sheet) sheet.hidden = true; };
   bar.onclick = topbar.onclick = (e) => {
@@ -265,7 +270,7 @@ export function wardrobe(el, data, host = {}) {
   const EV = [["pointerdown", down], ["pointermove", moveTo], ["pointerup", up], ["pointercancel", up]]; EV.forEach(([k, f]) => canvas.addEventListener(k, f)); canvas.style.touchAction = "none"; canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   // ---------- elke tel ----------
-  let raf = 0, last = 0, gone = false, seen = true; const tmp = new T.Vector3(), nod = { y: 0, x: 0 };
+  let lens = null, raf = 0, last = 0, gone = false, seen = true; const tmp = new T.Vector3(), nod = { y: 0, x: 0 };
   function step(dt) {
     clock += dt; const k = (r) => 1 - Math.exp(-dt * r);
     // Lopen naar waar het figuur hoort te staan.
@@ -276,22 +281,22 @@ export function wardrobe(el, data, host = {}) {
     if (mood !== "idle" && clock > moodUntil) mood = "idle"; const still = plain(spinFrom ? POSE.spread(clock) : POSE[mood](clock)); nowPose = lerp(nowPose, still, k(9)); const pose = walkK > .01 ? lerp(nowPose, plain(MOVES.walk.pose(clock * 1.12)), walkK) : nowPose;
     // Hij kijkt naar de kast of naar wat je vasthoudt.
     const eye = hold?.target || (open ? tmp.set(LAYOUT[open].x0 + .3, 1.2, .3) : null); let ny = 0, nx = 0; if (eye && !catwalk) { ny = clamp(Math.atan2(eye.x - me.position.x, 1.1) , -.75, .75); nx = clamp((1.65 - eye.y) * .35, -.3, .4); } nod.y += (ny - yaw * 0 - nod.y) * k(6); nod.x += (nx - nod.x) * k(6);
-    const { M } = solve({ ...pose, head: rot(nod.x, nod.y, 0) }); me.rotation.y = yaw; me.updateMatrixWorld(true);
-    M.forEach(([R, o], i) => bones[i].matrixWorld.set(R[0][0], R[1][0], R[2][0], o[0], R[0][1], R[1][1], R[2][1], o[1], R[0][2], R[1][2], R[2][2], o[2], 0, 0, 0, 1)); face.matrix.copy(bones[3].matrixWorld); face.matrixWorldNeedsUpdate = true; if (head) { head.matrix.copy(face.matrix); head.matrixWorldNeedsUpdate = true; }
+    const { M } = solve({ ...pose, head: rot(nod.x, nod.y, 0) }, lijf.S); me.rotation.y = yaw; me.updateMatrixWorld(true);
+    M.forEach(([R, o], i) => bones[i].matrixWorld.set(R[0][0], R[1][0], R[2][0], o[0], R[0][1], R[1][1], R[2][1], o[1], R[0][2], R[1][2], R[2][2], o[2], 0, 0, 0, 1)); face.matrix.copy(bones[3].matrixWorld); face.matrixWorldNeedsUpdate = true;
     for (const n of [1, 2]) { const want = open === n ? 1 : peekDoor === n ? .35 : 0; openK[n] += (want - openK[n]) * k(calm ? 30 : 5.5); const d = room.door[n]; d.pivot.rotation.y = d.open * openK[n]; const lit = ease(openK[n] * 1.4 - .2); d.lamp.l.intensity = lit * 2.3; d.lamp.g.emissiveIntensity = lit * 3; }
     for (const p of pieces.values()) { const o = p.node; if (!o) continue; if (p.home.n && !p.fly) o.visible = !p.held && openK[p.home.n] > .02 && !(hold?.drag && hold.id === p.g.id) && !flying.some((f) => f.id === p.g.id); const s = p.pop == null ? 1 : back((clock - p.pop) / .42); o.scale.setScalar(Math.max(.001, s)); if (p.pop != null && clock - p.pop > .5) p.pop = null;
       if (p.fly) { o.visible = true; const f = p.fly, q = ease((clock - f.t0) / f.dur); o.position.set(...f.from.toArray().map((v, i) => mix(v, p.home.pos[i], q))); o.position.z += Math.sin(q * Math.PI) * (.1 + f.lift); o.position.y += Math.sin(q * Math.PI) * f.lift * .5; o.rotation.set(...f.r.map((v, i) => mix(v, p.home.rot[i], q))); if (q >= 1) p.fly = null; } else if (p.home.how === "hang" && !calm) o.rotation.z = Math.sin(clock * 1.7 + p.home.order) * .015 * openK[2]; }
     for (let i = flying.length - 1; i >= 0; i--) { const f = flying[i], q = ease((clock - f.t0) / f.dur), to = f.to(); f.node.position.lerpVectors(f.from, to, q); f.node.position.z += Math.sin(q * Math.PI) * .22; f.node.scale.setScalar(mix(f.s0, f.s1, q)); f.node.rotation.set(0, Math.sin(q * Math.PI) * .5, 0); if (q >= 1) { flying.splice(i, 1); f.end(); } }
     if (hold?.node) { const n = hold.node, was = n.position.x; n.position.lerp(hold.target, k(16)); const vx = (n.position.x - was) / Math.max(dt, .001); n.rotation.z += (clamp(-vx * .22, -.6, .6) - n.rotation.z) * k(8); n.rotation.y += (clamp(vx * .3, -.8, .8) - n.rotation.y) * k(8); n.scale.setScalar(mix(n.scale.x, hold.over === "me" ? .95 : .72, k(10))); }
     for (let i = sparks.length - 1; i >= 0; i--) { const m = sparks[i], u = m.userData, q = (clock - u.t0) / u.life; if (q >= 1) { m.removeFromParent(); sparks.splice(i, 1); continue; } m.visible = q > 0; if (q > 0) { m.position.x += u.v[0] * dt; m.position.y += (u.v[1] - q * 1.1) * dt; m.position.z += u.v[2] * dt; m.scale.setScalar(Math.sin(q * Math.PI) * 1.5); m.rotation.z += dt * 3; } }
-    const v = view(), c = k(calm ? 40 : 3.6); look.p.lerp(tmp.set(...v.p), c); look.t.lerp(tmp.set(...v.t), c); cam.position.copy(look.p); cam.lookAt(look.t);
+    const v = lens || view(), c = lens ? 1 : k(calm ? 40 : 3.6); look.p.lerp(tmp.set(...v.p), c); look.t.lerp(tmp.set(...v.t), c); cam.position.copy(look.p); cam.lookAt(look.t);
   }
   function size() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; const r = Math.min(2, devicePixelRatio || 1); if (gl.getPixelRatio() !== r) gl.setPixelRatio(r); if (cam.userData.w !== w || cam.userData.h !== h) { gl.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); cam.userData = { w, h }; cover(); } }
   function loop(now) { raf = 0; if (gone) return; const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; size(); step(dt); gl.render(scene, cam); if (seen && !document.hidden) raf = requestAnimationFrame(loop); }
   const wake = () => { if (!raf && !gone && seen && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(loop); } };
   const eyes = new IntersectionObserver(([x]) => { seen = x.isIntersecting; wake(); }); eyes.observe(canvas); document.addEventListener("visibilitychange", wake);
 
-  (async () => { dressHair(); layers(); if (data.head) putHead(data.head); draw(); size(); { const v = view(); look.p.set(...v.p); look.t.set(...v.t); } if (!data.garments.some((g) => g.img)) say(data.waiting ? "Je kleding wordt nog uitgesneden" : "Je kast is nog leeg", 0); wake(); for (const id of data.wear || []) await wear(id, { quiet: true }); await settle(true); if (data.scenic && data.backdrop) backdrop(data.backdrop); })();
+  (async () => { makeFace(); dressHair(); layers(); if (data.head) putHead(data.head); draw(); size(); { const v = view(); look.p.set(...v.p); look.t.set(...v.t); } if (!data.garments.some((g) => g.img)) say(data.waiting ? "Je kleding wordt nog uitgesneden" : "Je kast is nog leeg", 0); wake(); for (const id of data.wear || []) await wear(id, { quiet: true }); await settle(true); if (data.scenic && data.backdrop) backdrop(data.backdrop); })();
   /** De app weet wat je vandaag draagt, bijvoorbeeld van je spiegelfoto: dan trekt je mannetje dat aan. */
   function dressAs(ids) { const want = ids.map(byId).filter((g) => g?.img && slotOf(g)); if (!want.length) return; for (const [s, w] of [...worn]) if (!want.some((g) => g.id === w.g.id)) off(s, true); layers(); want.forEach((g) => wear(g.id)); }
   return {
@@ -299,7 +304,7 @@ export function wardrobe(el, data, host = {}) {
     update(next) { const was = data, news = next.wear && String(next.wear) !== String(was.wear || []); data = { ...data, ...next }; if (next.fit !== undefined && Math.abs(next.fit - (was.fit ?? .3)) > .01) reshape(); for (const [s, w] of [...worn]) { const g = byId(w.g.id); if (!g) off(s, true); else w.g = g; } if (next.head !== undefined && next.head !== was.head) putHead(next.head); if (next.me) { if (!head) skin.color.set(data.me.skin || SKINS[1]); hairMat.color.set(data.me.hair || HAIRS[1]); } layers(); settle(); if (news) dressAs(next.wear); draw(); if (next.backdrop && next.backdrop !== was.backdrop) backdrop(next.backdrop); },
     photo: setPhoto, open: go, wear, off, pick(k) { kind = k; draw(); }, get worn() { return [...worn.values()].map((w) => w.g.id); }, get state() { return { photo, open, openK: { ...openK }, scenic, pieces: [...pieces.values()].map((p) => ({ id: p.g.id, n: p.home.n, how: p.home.how, ready: !!p.node })), at: me.position.toArray() }; },
     /** Voor tests: een aantal tellen vooruit, zonder op het scherm te wachten. */
-    advance(s) { size(); for (let i = 0; i < s * 30; i++) step(1 / 30); gl.render(scene, cam); }, screen(id) { const n = pieces.get(id)?.node; if (!n) return null; const v = n.getWorldPosition(new T.Vector3()).project(cam), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; },
+    lens(p, t) { lens = p ? { p, t } : null; }, turn(a) { myYaw = a; }, advance(s) { size(); for (let i = 0; i < s * 30; i++) step(1 / 30); gl.render(scene, cam); }, screen(id) { const n = pieces.get(id)?.node; if (!n) return null; const v = n.getWorldPosition(new T.Vector3()).project(cam), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; },
     figureAt(y = 1.2) { const v = new T.Vector3(me.position.x, y, me.position.z).project(cam), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; }, surprise,
     destroy() { gone = true; cancelAnimationFrame(raf); eyes.disconnect(); document.removeEventListener("visibilitychange", wake); gl.dispose(); gl.forceContextLoss(); },
   };

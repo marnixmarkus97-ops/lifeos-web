@@ -155,13 +155,20 @@ function bend(a, b, l1, l2, pole) {
 }
 const REST = { arm: flip(frame(ARM, [0, 0, -1])), arm2: flip(frame([-ARM[0], ARM[1], 0], [0, 0, -1])), thigh: flip(frame(sub(KNEE, HIP), [0, 0, 1])), shin: flip(frame(sub(ANKLE, KNEE), [0, 0, 1])) };
 const side = (v, s) => [v[0] * s, v[1], v[2]];
+/** De maten van een lijf waar solve mee rekent. Zo kan elk lijf dezelfde houdingen aannemen, met zijn eigen botlengtes. */
+export function skeleton(j) {
+  const arm = sub(j.elbow, j.shoulder), fore = sub(j.wrist, j.elbow), palm = len(fore), hand = add(j.wrist, mul(norm(fore), .07));
+  const r = (v, p) => [flip(frame(v, p)), flip(frame(side(v, -1), p))], B = [0, 0, -1], F = [0, 0, 1];
+  return { SHOULDER: j.shoulder, ELBOW: j.elbow, WRIST: j.wrist, HAND: hand, HIP: j.hip, KNEE: j.knee, ANKLE: j.ankle, UPPER: len(arm), FORE: palm + .07, PALM: palm, THIGH: len(sub(j.knee, j.hip)), SHIN: len(sub(j.ankle, j.knee)), ARM: norm(fore), up: r(arm, B), low: r(fore, B), thigh: r(sub(j.knee, j.hip), F), shin: r(sub(j.ankle, j.knee), F) };
+}
+const OWN = { SHOULDER, ELBOW, WRIST, HIP, KNEE, ANKLE, UPPER, FORE, PALM: .255, THIGH, SHIN, ARM, up: [REST.arm, REST.arm2], low: [REST.arm, REST.arm2], thigh: [REST.thigh, flip(frame(sub(side(KNEE, -1), side(HIP, -1)), [0, 0, 1]))], shin: [REST.shin, flip(frame(sub(side(ANKLE, -1), side(KNEE, -1)), [0, 0, 1]))] };
 
 /**
  * p: pelvis, torso (draaiing), chest/head (extra draaiing), hands[2], elbow (richting, linkerkant), feet[2] {at, yaw, pitch}, knee (richting, linkerkant).
  * Mag ook: elbows[2], knees[2], palms[2] {f: waar de vingers heen wijzen, n: waar de handpalm tegenaan ligt} (hands is dan de pols), en feet[i].point: de voet draait mee met het scheenbeen.
  * Geeft per bot een draaiing en verschuiving. joints is er voor de controles in de test.
  */
-export function solve(p) {
+export function solve(p, S = OWN) {
   const at = (rest, R = p.torso) => add(p.pelvis, turn(R, sub(rest, PELVIS))), I = rotX(0), chest = p.chest || I, WAIST = [0, 1.1, 0], up = times(p.torso, chest), waist = at(WAIST);
   const high = (rest) => add(waist, turn(up, sub(rest, WAIST))), M = [];
   const put = (i, R, rest, pose) => { M[i] = [R, sub(pose, turn(R, rest))]; };
@@ -169,14 +176,14 @@ export function solve(p) {
   const NECK = [0, 1.5, -.015]; put(3, times(up, p.head || I), NECK, high(NECK));
   const joints = { shoulder: [], elbow: [], hand: [], hip: [], knee: [], ankle: [], pelvis: p.pelvis, neck: high(NECK) }, H = [];
   [1, -1].forEach((s, i) => {
-    const palm = p.palms?.[i], sh = high(side(SHOULDER, s)), a = bend(sh, p.hands[i], UPPER, palm ? PALM : FORE, p.elbows ? p.elbows[i] : side(p.elbow, s)), rest = s > 0 ? REST.arm : REST.arm2;
-    put(4 + i, times(frame(sub(a.joint, sh), a.pole), rest), side(SHOULDER, s), sh);
-    put(6 + i, times(frame(sub(a.end, a.joint), a.pole), rest), side(ELBOW, s), a.joint);
-    H[i] = palm ? ((R) => [R, sub(a.end, turn(R, side(WRIST, s)))])(times(frame(palm.f, palm.n), flip(frame(side(ARM, s), [-s, 0, 0])))) : M[6 + i];
-    const hip = at(side(HIP, s)), foot = p.feet[i], l = bend(hip, foot.at, THIGH, SHIN, p.knees ? p.knees[i] : p.knee ? side(p.knee, s) : turn(rotY(s * foot.yaw), [0, 0, 1])), legRest = (a, b) => (s > 0 ? null : flip(frame(sub(side(b, -1), side(a, -1)), [0, 0, 1])));
-    put(8 + i, times(frame(sub(l.joint, hip), l.pole), legRest(HIP, KNEE) || REST.thigh), side(HIP, s), hip);
-    put(10 + i, times(frame(sub(l.end, l.joint), l.pole), legRest(KNEE, ANKLE) || REST.shin), side(KNEE, s), l.joint);
-    put(12 + i, foot.point != null ? times(M[10 + i][0], rotX(foot.point)) : times(rotY(s * foot.yaw), rotX(foot.pitch || 0)), side(ANKLE, s), l.end);
+    const palm = p.palms?.[i], sh = high(side(S.SHOULDER, s)), a = bend(sh, p.hands[i], S.UPPER, palm ? S.PALM : S.FORE, p.elbows ? p.elbows[i] : side(p.elbow, s));
+    put(4 + i, times(frame(sub(a.joint, sh), a.pole), S.up[i]), side(S.SHOULDER, s), sh);
+    put(6 + i, times(frame(sub(a.end, a.joint), a.pole), S.low[i]), side(S.ELBOW, s), a.joint);
+    H[i] = palm ? ((R) => [R, sub(a.end, turn(R, side(S.WRIST, s)))])(times(frame(palm.f, palm.n), flip(frame(side(S.ARM, s), [-s, 0, 0])))) : M[6 + i];
+    const hip = at(side(S.HIP, s)), foot = p.feet[i], l = bend(hip, foot.at, S.THIGH, S.SHIN, p.knees ? p.knees[i] : p.knee ? side(p.knee, s) : turn(rotY(s * foot.yaw), [0, 0, 1]));
+    put(8 + i, times(frame(sub(l.joint, hip), l.pole), S.thigh[i]), side(S.HIP, s), hip);
+    put(10 + i, times(frame(sub(l.end, l.joint), l.pole), S.shin[i]), side(S.KNEE, s), l.joint);
+    put(12 + i, foot.point != null ? times(M[10 + i][0], rotX(foot.point)) : times(rotY(s * foot.yaw), rotX(foot.pitch || 0)), side(S.ANKLE, s), l.end);
     joints.shoulder.push(sh); joints.elbow.push(a.joint); joints.hand.push(a.end); joints.hip.push(hip); joints.knee.push(l.joint); joints.ankle.push(l.end);
   });
   return { M, joints, H };

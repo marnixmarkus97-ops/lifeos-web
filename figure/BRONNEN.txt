@@ -1,0 +1,7 @@
+Het lichaam in body-data.js is gemaakt met het basislichaam en de vormen van MakeHuman.
+
+Bron:     https://github.com/makehumancommunity/makehuman
+Commit:   a8bc2d54ff0ac92e78ff71431b1023eda42bf482
+Licentie: CC0 1.0 (publiek domein), https://creativecommons.org/publicdomain/zero/1.0/
+
+Bewerkt met tools/make-body.py: vormen opgeteld, houding en hoogtes aangepast, botten samengevoegd en ingekort.
