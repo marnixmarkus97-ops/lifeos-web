@@ -308,6 +308,14 @@ export function measure(img) {
   const best = [...bins.values()].sort((p, q) => q[0] - p[0])[0] || [1, 128, 128, 128];
   return { l: l / W, t: t / H, r: (r + 1) / W, b: (b + 1) / H, rows: rows.map(([a, z]) => [a / W, (z + 1) / W]), run: (v) => run(clamp(Math.round(v * H), 0, H - 1)).map((q, i) => (q + i) / W), color: best.slice(1).map((q) => q / best[0]), ratio: (b - t + 1) / (r - l + 1), H };
 }
+/** Waar de stof echt ophoudt: koordjes die onder de zoom hangen tellen niet mee. */
+function hemOf(m) { const w = m.rows.map(([a, b]) => b - a), max = Math.max(...w); let j = Math.min(m.H - 1, Math.round(m.b * m.H)); const from = j; while (j > m.H * m.t && !(w[j] > max * .4)) j--; return from - j < (m.b - m.t) * m.H * .3 ? (j + 1) / m.H : m.b; }
+/** Een stuk zonder goede naam, zoals een foto van internet: capuchon en lengte aflezen van de foto zelf. */
+export function guessForm(img, kind) {
+  if (kind !== "jacket") return null; const m = measure(img), low = hemOf(m), high = low - m.t, r = [.5, .6, .7, .8].map((v) => m.run(mix(m.t, low, v))).map(([a, b]) => b - a).sort((a, b) => a - b)[1]; let neck = m.t;
+  for (let j = Math.floor(m.t * m.H); j < m.H; j++) if (m.rows[j][1] - m.rows[j][0] > r * 1.05) { neck = j / m.H; break; }
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height; return { hood: (neck - m.t) / high > .115, length: ((low - neck) * ih) / (r * iw) > 1.68 ? "thigh" : "hip" };
+}
 /** Vult alles wat leeg is met de kleur van de stof ernaast, zodat er nooit een gat of rand te zien is. */
 function fill(c) {
   const x = c.getContext("2d"), W = c.width, H = c.height; x.globalCompositeOperation = "destination-over"; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
@@ -331,6 +339,27 @@ function lay(img, m, name, flip = false) {
   x.setTransform(1, 0, 0, 1, 0, 0); return fill(out);
 }
 /**
+ * Een jas die open gefotografeerd is: de voering in het midden is geen stof voor de buitenkant. Die halen we weg, en dan vult de stof ernaast het op.
+ * Alleen bij één breed, dicht vlak van boven naar beneden in een heel andere kleur; naden, knopen en een rits blijven dus staan. Geeft terug of er iets weg is.
+ */
+export function openFront(d, W, H, { neck, low, top, mid, torso }) {
+  const high = low - neck, side = [[], [], []], on = (p) => d[p * 4 + 3] > 200, med = (a) => a.sort((p, q) => p - q)[a.length >> 1];
+  for (let y = neck + high * .2 | 0; y < low - high * .08; y += 4) for (const s of [-1, 1]) for (let e = .28; e < .46; e += .02) { const x = Math.round(mid + s * e * torso), p = y * W + x; if (x >= 0 && x < W && on(p)) for (let k = 0; k < 3; k++) side[k].push(d[p * 4 + k]); }
+  if (side[0].length < 20) return false; const A = side.map(med), far = (p) => Math.abs(d[p * 4] - A[0]) + Math.abs(d[p * 4 + 1] - A[1]) + Math.abs(d[p * 4 + 2] - A[2]) > 150;
+  const seen = new Uint8Array(W * H), l = Math.max(0, mid - torso * .46 | 0), r = Math.min(W - 1, mid + torso * .46 | 0), t = Math.max(0, top | 0), b = Math.min(H - 1, low | 0); let best = [];
+  for (let y = neck + high * .2 | 0; y < low; y += 4) for (let x = mid - torso * .15 | 0; x < mid + torso * .15; x += 4) {
+    const start = y * W + x; if (x < l || x > r || seen[start] || !on(start) || !far(start)) continue; const todo = [start], all = []; seen[start] = 1;
+    while (todo.length) { const p = todo.pop(), X = p % W, Y = (p / W) | 0; all.push(p); for (const [q, ok] of [[p - 1, X > l], [p + 1, X < r], [p - W, Y > t], [p + W, Y < b]]) if (ok && !seen[q] && on(q) && far(q)) { seen[q] = 1; todo.push(q); } } if (all.length > best.length) best = all;
+  }
+  const lo = new Int32Array(H).fill(W), hi = new Int32Array(H).fill(-1), n = new Int32Array(H); for (const p of best) { const x = p % W, y = (p / W) | 0; n[y]++; lo[y] = Math.min(lo[y], x); hi[y] = Math.max(hi[y], x); }
+  let tall = 0; for (let y = neck | 0; y < low; y++) if (n[y] > torso * .1 && n[y] > (hi[y] - lo[y]) * .7) tall++; if (tall < high * .5) return false;
+  const C = [0, 1, 2].map((k) => med(best.filter((_, i) => i % 5 === 0).map((p) => d[p * 4 + k]))), pad = torso * .035, gone = [];
+  for (let y = t; y < low; y++) { let a = W, z = -1; for (let q = -3; q <= 3; q++) { const Y = clamp(y + q, 0, H - 1); a = Math.min(a, lo[Y]); z = Math.max(z, hi[Y]); } for (let x = Math.max(0, a - pad | 0); z >= 0 && x <= Math.min(W - 1, z + pad); x++) gone.push(y * W + x); }
+  // Wat er verder nog van de voering te zien is, zoals in de capuchon, met een randje eromheen.
+  const R = Math.max(2, Math.round(torso * .012)); for (let p = 0; p < W * H; p++) if (d[p * 4 + 3]) { let u = 0, v = 0; for (let k = 0; k < 3; k++) { const e = C[k] - A[k]; u += (d[p * 4 + k] - A[k]) * e; v += e * e; } if (u / v > .4) { const x = p % W, y = (p / W) | 0; for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) { const X = x + i, Y = y + j; if (X >= 0 && Y >= 0 && X < W && Y < H) gone.push(Y * W + X); } } }
+  for (const p of gone) d[p * 4 + 3] = 0; return true;
+}
+/**
  * Verft bovenkleding deel voor deel: elk deel van de schil krijgt zijn eigen stuk van de foto, rechtgetrokken.
  * img: de uitsnede. flip: dit is de achterkant, die staat gespiegeld op de foto. Geeft het hele verfvel terug.
  */
@@ -339,7 +368,7 @@ function paint(img, name, flip = false) {
   if (flip) { sx.translate(W, 0); sx.scale(-1, 1); } sx.drawImage(img, 0, 0, W, H);
   const d = sx.getImageData(0, 0, W, H).data, m = measure(src), on = (x, y) => x >= 0 && y >= 0 && x < W && y < H && d[((y | 0) * W + (x | 0)) * 4 + 3] > 200, fold = (v, lo, hi) => { const n = hi - lo; if (n < 1) return lo; const t = (((v - lo) % (2 * n)) + 2 * n) % (2 * n); return lo + (t > n ? 2 * n - t : t); }; // fold: wat ernaast valt spiegelt terug
   // Hoe breed is de romp, waar beginnen de schouders en waar is de hals?
-  const top = m.t * H, low = m.b * H, high = low - top, runs = [.62, .7, .78, .86].map((v) => m.run(mix(m.t, m.b, v))).map(([a, b]) => [(b - a) * W, ((a + b) / 2) * W]).sort((p, q) => p[0] - q[0])[1], torso = clamp(runs[0], high * .36, high * .95), mid = runs[1];
+  const top = m.t * H, low = hemOf(m) * H, high = low - top, runs = [.62, .7, .78, .86].map((v) => m.run(mix(m.t, m.b, v))).map(([a, b]) => [(b - a) * W, ((a + b) / 2) * W]).sort((p, q) => p[0] - q[0])[1], torso = clamp(runs[0], high * .36, high * .95), mid = runs[1];
   const wide = (y) => { let a = mid | 0, b = a; while (a > 0 && on(a - 1, y)) a--; while (b < W - 1 && on(b + 1, y)) b++; return on(mid, y) ? [a, b + 1] : null; };
   let neck = top; if (c.hood || c.neck === "roll") { for (let y = top; y < top + high * .45; y++) { const r = m.rows[Math.min(m.H - 1, Math.round((y / H) * m.H))]; if (r && (r[1] - r[0]) * W > torso * .8) { neck = y; break; } } }
   const piece = (w, h, at) => { const t = canvasOf(w, h), x = t.getContext("2d", { willReadFrequently: true }), p = x.createImageData(w, h); for (let j = 0; j < h; j++) { const row = at((j + .5) / h); if (!row) continue; for (let i = 0; i < w; i++) { const [px, py] = row((i + .5) / w), X = px | 0, Y = py | 0; if (!on(X, Y)) continue; const q = (Y * W + X) * 4, o = (j * w + i) * 4; p.data[o] = d[q]; p.data[o + 1] = d[q + 1]; p.data[o + 2] = d[q + 2]; p.data[o + 3] = 255; } } x.putImageData(p, 0, 0); return t; };
@@ -350,6 +379,7 @@ function paint(img, name, flip = false) {
   // Waar de schouder begint, per kolom. Daarboven is op de foto niets: dan spiegelen we de stof van eronder, en niet de kraag ernaast.
   const edgeAt = Array.from({ length: W }, (_, x) => { for (let y = top | 0; y < neck + high * .4; y++) if (on(x, y) && on(x, y + 3)) return y + 2; return null; });
   const lowAt = Array.from({ length: W }, (_, x) => { for (let y = low | 0; y > low - high * .2; y--) if (on(x, y) && on(x, y - 3)) return y - 2; return null; });
+  if (baseOf(name) === "jacket") openFront(d, W, H, { neck, low, top, mid, torso });
   const strip = high * .045; // een smal strookje, zodat een opdruk er nooit in meespiegelt
   const body = piece(...size(0), (v) => { const y = mix(1.56, c.y[0], v), q = (y1 - y) / (y1 - c.hem); if (q > 1.08) return null; const [a, b] = rows[clamp(Math.round(q * 100), 0, 100)], py = mix(neck, low - 1, q), h = half(y); // Boven in de hals zie je op de foto de binnenkant van de nek met het merkje; daar pakken we de stof er net onder.
     const dip = flip || c.hood || c.open ? 0 : c.neck === "round" ? high * .075 * soft(.16, 0, q) : c.neck === "collar" ? high * .15 * soft(.2, 0, q) : 0; return (u) => { let X = (mix(-.27, .27, u) / h) * (b - a) * .475; const lim = (b - a) * .47; if (Math.abs(X) > lim) X = Math.sign(X) * (2 * lim - Math.abs(X)); const px = (a + b) / 2 + X, yE = edgeAt[clamp(px | 0, 0, W - 1)], yL = lowAt[clamp(px | 0, 0, W - 1)], y0 = Math.max(py, top - high * .2) + dip * soft(torso * .3, torso * .12, Math.abs(X)); return [px, yE != null && y0 < yE ? yE + Math.abs(((yE - y0 + strip) % (2 * strip)) - strip) : yL != null && y0 > yL ? 2 * yL - y0 : y0]; }; });

@@ -52,6 +52,7 @@ function ask() {
 
 /** Een winkelfoto heeft een effen achtergrond; het mannetje heeft alleen het kledingstuk zelf nodig. */
 const cuts = new Map(); // id -> foto zonder achtergrond
+const forms = new Map(); // id -> capuchon en lengte, afgelezen van de foto
 async function cutout(url) {
   const img = await createImageBitmap(await (await fetch(url)).blob()), W = img.width, H = img.height;
   const c = document.createElement("canvas"); c.width = W; c.height = H;
@@ -70,6 +71,9 @@ async function cutout(url) {
     if (p % W) add(p - 1); if (p % W < W - 1) add(p + 1); if (p >= W) add(p - W); if (p < W * (H - 1)) add(p + W);
   }
   if (gone > W * H * 0.97) return url; // wit kledingstuk op wit: liever de hele foto
+  // Het randje dat nog half achtergrond is gaat ook weg.
+  const edge = []; for (let p = 0; p < W * H; p++) if (d[p * 4 + 3] && ((p % W && !d[p * 4 - 1]) || (p % W < W - 1 && !d[p * 4 + 7]) || (p >= W && !d[(p - W) * 4 + 3]) || (p < W * (H - 1) && !d[(p + W) * 4 + 3]))) edge.push(p);
+  for (const p of edge) d[p * 4 + 3] = 0;
   x.putImageData(pic, 0, 0);
   return c.toDataURL("image/png");
 }
@@ -120,7 +124,10 @@ function draw() {
   import("../figure/wardrobe.js").then(async ({ wardrobe }) => {
     await Promise.all(data.finds.filter((f) => !cuts.has(f.id)).map(async (f) => cuts.set(f.id, await cutout(f.url).catch(() => f.url))));
     if (!spot.isConnected) return;
-    const garments = [...data.garments.map((g) => ({ ...g, img: g.url })), ...data.finds.map((f) => ({ id: f.id, name: "Van internet", kind: type(f.kind), img: cuts.get(f.id) }))];
+    const { guessForm, loadImage } = await import("../figure/clothes3d.js");
+    await Promise.all(data.finds.filter((f) => !forms.has(f.id)).map(async (f) => forms.set(f.id, await loadImage(cuts.get(f.id)).then((i) => guessForm(i, type(f.kind))).catch(() => null))));
+    if (!spot.isConnected) return;
+    const garments = [...data.garments.map((g) => ({ ...g, img: g.url })), ...data.finds.map((f) => ({ id: f.id, name: "Van internet", kind: type(f.kind), img: cuts.get(f.id), form: forms.get(f.id) || undefined }))];
     // Hij begint aangekleed; een gekozen foto vervangt het stuk van dezelfde soort.
     const skip = now ? type(now.kind) : "";
     const wear = ["top", "bottom", "shoes"].filter((k) => k !== skip).map((k) => data.garments.find((g) => g.url && !g.dirty && g.kind === k)?.id).filter(Boolean);
